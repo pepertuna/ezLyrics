@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>가사 구절 분석기</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Noto+Sans+KR:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#f6f5f1;--panel:#fff;--ink:#1d1d1f;--muted:#6b6b70;--line:#e3e1da;--accent:#2f5bea;
+  --intro:#8e8e93;--verse:#3b82f6;--pre:#a855f7;--chorus:#ef4444;--post:#f97316;--refrain:#14b8a6;--bridge:#eab308;--outro:#64748b;
+}
+@media (prefers-color-scheme:dark){:root{--bg:#141416;--panel:#1d1d20;--ink:#ececef;--muted:#9a9aa2;--line:#2c2c31;--accent:#7c9cff}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:'Noto Sans KR',system-ui,sans-serif;line-height:1.55}
+header{padding:28px 20px 8px;max-width:1180px;margin:0 auto}
+h1{font-size:22px;margin:0 0 4px;letter-spacing:-.02em}
+header p{margin:0;color:var(--muted);font-size:14px}
+main>section.card{align-self:start;position:sticky;top:16px}
+@media (max-width:860px){main>section.card{position:static}}
+main{max-width:1180px;margin:0 auto;padding:16px 20px 40px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:18px}
+@media (max-width:860px){main{grid-template-columns:1fr}}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px}
+.card h2{font-size:13px;font-weight:700;color:var(--muted);margin:0 0 10px;letter-spacing:.04em;text-transform:uppercase}
+textarea{width:100%;min-height:420px;resize:vertical;border:1px solid var(--line);border-radius:10px;padding:12px;font:14px/1.6 'Noto Sans KR',sans-serif;background:transparent;color:var(--ink)}
+textarea:focus{outline:2px solid var(--accent);outline-offset:-1px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
+button{border:1px solid var(--line);background:transparent;color:var(--ink);padding:9px 14px;border-radius:9px;font:500 14px 'Noto Sans KR',sans-serif;cursor:pointer}
+button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button:hover{filter:brightness(1.05)}
+.opts{display:grid;grid-template-columns:auto 1fr auto;gap:6px 10px;align-items:center;margin-top:14px;font-size:13px;color:var(--muted)}
+.opts input{width:100%;accent-color:var(--accent)}
+.opts output{font-family:'JetBrains Mono',monospace;color:var(--ink);min-width:34px;text-align:right}
+.right{display:flex;flex-direction:column;gap:18px}
+.summary{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.chip{font:600 12px 'JetBrains Mono',monospace;padding:4px 8px;border-radius:6px;color:#fff;cursor:pointer;border:0}
+.sec{border-left:4px solid;border-radius:6px;padding:8px 12px;margin:8px 0;background:color-mix(in srgb,currentColor 7%,transparent)}
+.sec .lbl{font:600 12px 'JetBrains Mono',monospace;margin-bottom:2px;display:flex;justify-content:space-between}
+.sec .lbl span:last-child{color:var(--muted);font-weight:400}
+.sec .txt{color:var(--ink);font-size:14px;white-space:pre-wrap}
+.sec.flash{animation:fl 1s}
+@keyframes fl{0%{box-shadow:0 0 0 3px currentColor}100%{box-shadow:0 0 0 0 transparent}}
+.heat{display:flex;gap:14px;flex-wrap:wrap;align-items:flex-start}
+canvas{border-radius:6px;max-width:100%;image-rendering:pixelated;touch-action:none}
+.hint{font-size:12px;color:var(--muted);min-height:3.2em;flex:1;min-width:180px}
+.hint b{color:var(--ink);font-weight:500}
+pre{margin:0;max-height:260px;overflow:auto;font:13px/1.55 'JetBrains Mono',monospace;background:color-mix(in srgb,var(--ink) 4%,transparent);padding:12px;border-radius:8px;white-space:pre-wrap}
+.empty{color:var(--muted);font-size:14px;padding:20px 0;text-align:center}
+.legend{display:flex;flex-wrap:wrap;gap:10px;font-size:12px;color:var(--muted);margin-top:8px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:4px;vertical-align:-1px}
+</style>
+</head>
+<body>
+<header>
+  <h1>가사 구절 분석기</h1>
+  <p>가사를 붙여넣으면 반복 패턴을 분석해 Verse · Pre-Chorus · Chorus · Bridge 등으로 나눠요. 모든 분석은 브라우저 안에서만 돌아가요.</p>
+</header>
+<main>
+  <section class="card">
+    <h2>가사 입력</h2>
+    <textarea id="input" placeholder="여기에 가사를 붙여넣으세요"></textarea>
+    <div class="row">
+      <button class="primary" id="run">분석하기</button>
+      <button id="sample">예시 넣기</button>
+      <button id="clear">지우기</button>
+    </div>
+    <div class="opts">
+      <label for="th">유사도 기준</label><input type="range" id="th" min="0.5" max="0.95" step="0.01" value="0.7"><output id="thv">0.70</output>
+      <label for="mr">최소 반복 줄 수</label><input type="range" id="mr" min="1" max="4" step="1" value="2"><output id="mrv">2</output>
+      <label for="gt">허용 불일치 줄</label><input type="range" id="gt" min="0" max="3" step="1" value="1"><output id="gtv">1</output>
+    </div>
+  </section>
+
+  <div class="right">
+    <section class="card">
+      <h2>구절 구조</h2>
+      <div class="summary" id="summary"></div>
+      <div id="sections"><div class="empty">가사를 넣고 분석하기를 눌러 주세요</div></div>
+    </section>
+    <section class="card">
+      <h2>자기유사도 행렬</h2>
+      <div class="heat">
+        <canvas id="ssm" width="320" height="320"></canvas>
+        <div class="hint" id="hint">대각선 방향으로 진하게 이어지는 줄무늬가 반복되는 구간이에요. 칸을 누르거나 마우스를 올리면 두 줄을 비교해 볼 수 있어요.</div>
+      </div>
+      <div class="legend" id="legend"></div>
+    </section>
+    <section class="card">
+      <h2>정리된 가사 · 중복 제거</h2>
+      <div class="row" style="margin:0 0 10px;font-size:13px;color:var(--muted);gap:16px">
+        <label><input type="checkbox" id="dLabels" checked> 라벨 포함</label>
+        <label><input type="checkbox" id="dMarks"> 반복 위치 표시</label>
+      </div>
+      <pre id="deduped">—</pre>
+      <div class="row"><button class="primary" id="copyD">정리본 복사</button><span id="copiedD" style="font-size:13px;color:var(--muted)"></span></div>
+    </section>
+    <section class="card">
+      <h2>태그 텍스트 · 전체</h2>
+      <pre id="tagged">—</pre>
+      <div class="row"><button id="copy">복사</button><span id="copied" style="font-size:13px;color:var(--muted)"></span></div>
+    </section>
+  </div>
+</main>
+
+<script>
+/**
+ * lyrics-segmenter.js
+ * 가사 텍스트만으로 구절(Verse / Pre-Chorus / Chorus / Bridge / Intro / Outro)을
+ * 자동으로 나누는 의존성 없는 JS 라이브러리. 브라우저 / Node / Electron / Tauri 공용.
+ *
+ * 원리
+ *  1) 줄 정규화 (공백·문장부호 제거, 소문자화)
+ *  2) 줄 × 줄 자기유사도 행렬(SSM) — 글자 bigram Dice 계수 (한국어 띄어쓰기 차이에 강함)
+ *  3) SSM의 대각선 줄무늬 = 반복 블록 → 경계를 서로 전파해 조각낸 뒤 같은 조각끼리 묶음
+ *  4) 가장 많이/길게 반복되는 그룹 = 후렴, 나머지는 위치 규칙으로 라벨링
+ *
+ * 사용법
+ *  const { segment, toTaggedText } = require('./lyrics-segmenter');   // Node
+ *  const result = LyricsSegmenter.segment(text);                        // 브라우저 (<script> 전역)
+ *  console.log(toTaggedText(result));
+ */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.LyricsSegmenter = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  const DEFAULTS = {
+    threshold: 0.7,     // 두 줄을 "같은 줄"로 볼 유사도 기준 (0~1)
+    minRunLength: 2,    // 반복 블록으로 인정할 최소 줄 수
+    gapTolerance: 1,    // 반복 블록 안에서 허용할 불일치 줄 수 (가사 일부 변형 대응)
+  };
+
+  // [Chorus], (후렴), Verse 1: 같은 기존 라벨 줄 → 제거하고 경계로만 사용
+  const TAG_WORDS = '(?:verse|chorus|hook|bridge|intro|outro|pre-?chorus|post-?chorus|refrain|rap|interlude|벌스|절|후렴|훅|브릿지|브리지|인트로|아웃트로|간주|랩)';
+  const TAG_RE = new RegExp(
+    `^\\s*(?:[\\[\\(（【]\\s*${TAG_WORDS}[^\\]\\)）】]{0,15}[\\]\\)）】]|${TAG_WORDS}\\s*\\d*\\s*:?)\\s*$`, 'i');
+  // 줄 끝의 (x2), x3 같은 반복 표기
+  const REPEAT_MARK_RE = /\s*[\(\[]?\s*[x×]\s*\d+\s*[\)\]]?\s*$/i;
+
+  // ---------- 1. 전처리 ----------
+  function parseLines(text) {
+    const raw = String(text || '').replace(/\r\n?/g, '\n').split('\n');
+    const lines = [];
+    let pendingBreak = true;
+    for (const r of raw) {
+      const t = r.trim();
+      if (!t) { pendingBreak = true; continue; }
+      if (TAG_RE.test(t)) { pendingBreak = true; continue; }
+      const text = t.replace(REPEAT_MARK_RE, '');
+      lines.push({ text, norm: normalize(text), breakBefore: pendingBreak });
+      pendingBreak = false;
+    }
+    return lines;
+  }
+
+  function normalize(s) {
+    return s.normalize('NFC').toLowerCase().replace(/[\s\p{P}\p{S}]/gu, '');
+  }
+
+  // ---------- 2. 유사도 ----------
+  function bigrams(s) {
+    const m = new Map();
+    if (s.length === 1) { m.set(s, 1); return m; }
+    for (let i = 0; i < s.length - 1; i++) {
+      const g = s.slice(i, i + 2);
+      m.set(g, (m.get(g) || 0) + 1);
+    }
+    return m;
+  }
+
+  function dice(a, b, ga, gb) {
+    if (!a || !b) return 0;
+    if (a === b) return 1;
+    let inter = 0, ta = 0, tb = 0;
+    for (const v of ga.values()) ta += v;
+    for (const v of gb.values()) tb += v;
+    for (const [g, c] of ga) { const d = gb.get(g); if (d) inter += Math.min(c, d); }
+    return (2 * inter) / (ta + tb);
+  }
+
+  function buildSSM(lines) {
+    const n = lines.length;
+    const grams = lines.map(l => bigrams(l.norm));
+    const ssm = Array.from({ length: n }, () => new Float32Array(n));
+    for (let i = 0; i < n; i++) {
+      ssm[i][i] = 1;
+      for (let j = i + 1; j < n; j++) {
+        const s = dice(lines[i].norm, lines[j].norm, grams[i], grams[j]);
+        ssm[i][j] = ssm[j][i] = s;
+      }
+    }
+    return ssm;
+  }
+
+  // ---------- 3. 반복 블록 찾기 (대각선 줄무늬) ----------
+  function findRuns(ssm, opt) {
+    const n = ssm.length, runs = [];
+    for (let d = 1; d < n; d++) {
+      let i = 0;
+      while (i + d < n) {
+        if (ssm[i][i + d] < opt.threshold) { i++; continue; }
+        const start = i;
+        let last = i, gaps = 0, score = 0;
+        for (let k = i; k + d < n; k++) {
+          if (ssm[k][k + d] >= opt.threshold) { last = k; gaps = 0; score += ssm[k][k + d]; }
+          else if (++gaps > opt.gapTolerance) break;
+        }
+        const len = Math.min(last - start + 1, d); // 자기 자신과 겹치지 않게
+        if (len >= opt.minRunLength) runs.push({ a: start, b: start + d, len, score });
+        i = last + 1;
+      }
+    }
+    return runs.sort((x, y) => y.len - x.len || y.score - x.score);
+  }
+
+  // 반복 블록 경계를 서로 전파해서 "원자 조각"으로 자르기.
+  // 예) [Pre+Chorus] 6줄 반복과 [Chorus] 4줄 반복이 겹치면 → Pre 2줄 / Chorus 4줄로 분리
+  function buildPieces(runs, n) {
+    const cuts = new Set([0, n]);
+    for (const r of runs) { cuts.add(r.a); cuts.add(r.a + r.len); cuts.add(r.b); cuts.add(r.b + r.len); }
+    for (let iter = 0; iter < 20; iter++) {
+      let changed = false;
+      for (const r of runs) {
+        const d = r.b - r.a;
+        for (const c of Array.from(cuts)) {
+          if (c > r.a && c < r.a + r.len && !cuts.has(c + d)) { cuts.add(c + d); changed = true; }
+          if (c > r.b && c < r.b + r.len && !cuts.has(c - d)) { cuts.add(c - d); changed = true; }
+        }
+      }
+      if (!changed) break;
+    }
+    const pts = Array.from(cuts).sort((x, y) => x - y);
+    const pieces = [];
+    for (let k = 0; k < pts.length - 1; k++) pieces.push({ s: pts[k], e: pts[k + 1] });
+    return pieces;
+  }
+
+  // 같은 반복 블록 안에서 대응되는 조각끼리 묶기 (union-find)
+  function groupPieces(pieces, runs) {
+    const idx = new Map(pieces.map((p, i) => [p.s + ':' + p.e, i]));
+    const parent = pieces.map((_, i) => i);
+    const find = x => (parent[x] === x ? x : (parent[x] = find(parent[x])));
+    const repeated = new Uint8Array(pieces.length);
+    for (const r of runs) {
+      const d = r.b - r.a;
+      pieces.forEach((p, i) => {
+        if (p.s < r.a || p.e > r.a + r.len) return;
+        const j = idx.get((p.s + d) + ':' + (p.e + d));
+        if (j === undefined) return;
+        repeated[i] = repeated[j] = 1;
+        parent[find(i)] = find(j);
+      });
+    }
+    const comps = new Map();
+    pieces.forEach((p, i) => {
+      if (!repeated[i]) { p.group = -1; return; }
+      const root = find(i);
+      if (!comps.has(root)) comps.set(root, []);
+      comps.get(root).push(p);
+    });
+    // 점수 = 반복 횟수 × 길이, 동점이면 처음 등장이 늦은 쪽(후렴은 보통 벌스 뒤)
+    const groups = Array.from(comps.values())
+      .map(occ => ({ occ, len: occ[0].e - occ[0].s, score: occ.length * (occ[0].e - occ[0].s) }))
+      .sort((x, y) => y.score - x.score || y.occ[0].s - x.occ[0].s);
+    groups.forEach((g, id) => { g.id = id; g.occ.forEach(p => (p.group = id)); });
+    return groups;
+  }
+
+  // ---------- 4. 섹션 나누기 ----------
+  function buildSections(lines, pieces) {
+    const sections = [];
+    for (const p of pieces) {
+      if (p.group !== -1) { sections.push({ start: p.s, end: p.e, group: p.group }); continue; }
+      // 반복되지 않은 구간은 빈 줄 기준으로 나눔
+      let st = p.s;
+      for (let k = p.s + 1; k <= p.e; k++) {
+        if (k === p.e || lines[k].breakBefore) { sections.push({ start: st, end: k, group: -1 }); st = k; }
+      }
+    }
+    // 연속된 비반복 섹션이 빈 줄 없이 이어지면 합치기
+    const merged = [];
+    for (const s of sections) {
+      const prev = merged[merged.length - 1];
+      if (prev && prev.group === -1 && s.group === -1 && !lines[s.start].breakBefore) prev.end = s.end;
+      else merged.push(s);
+    }
+    return merged;
+  }
+
+  // ---------- 5. 라벨링 ----------
+  function label(sections, groups, ssm) {
+    if (!groups.length) {
+      sections.forEach((s, k) => { s.type = 'verse'; s.label = `Verse ${k + 1}`; });
+      return;
+    }
+    const chorusId = groups[0].id; // 반복 횟수 × 길이가 가장 큰 그룹
+    const chorusIdx = sections.map((s, k) => (s.group === chorusId ? k : -1)).filter(k => k >= 0);
+    const firstC = chorusIdx[0], lastC = chorusIdx[chorusIdx.length - 1];
+    const chorusLines = [];
+    sections.forEach(s => { if (s.group === chorusId) for (let k = s.start; k < s.end; k++) chorusLines.push(k); });
+
+    // 다른 반복 그룹의 성격: 후렴 바로 앞 → Pre-Chorus, 바로 뒤 → Post-Chorus
+    const groupType = {};
+    for (const g of groups) {
+      if (g.id === chorusId) { groupType[g.id] = 'chorus'; continue; }
+      let before = 0, after = 0, total = 0;
+      sections.forEach((s, k) => {
+        if (s.group !== g.id) return;
+        total++;
+        if (sections[k + 1] && sections[k + 1].group === chorusId) before++;
+        if (sections[k - 1] && sections[k - 1].group === chorusId) after++;
+      });
+      if (before * 2 >= total) groupType[g.id] = 'pre-chorus';
+      else if (after * 2 >= total) groupType[g.id] = 'post-chorus';
+      else groupType[g.id] = 'refrain';
+    }
+
+    const chorusLen = groups[0].len;
+    const nearChorus = s => {
+      // 섹션 줄들이 후렴 줄과 얼마나 닮았는지 (아웃트로 판별용)
+      let sum = 0;
+      for (let k = s.start; k < s.end; k++) sum += Math.max(0, ...chorusLines.map(c => ssm[k][c]));
+      return sum / (s.end - s.start);
+    };
+
+    // 후렴이 연달아 두 번 나와도 "후렴 덩어리" 1개로 셈 (브릿지 판별용)
+    const chorusBlocksBefore = k => chorusIdx.filter((c, i) => c < k && chorusIdx[i - 1] !== c - 1).length;
+
+    let verseNo = 0;
+    sections.forEach((s, k) => {
+      const size = s.end - s.start;
+      if (s.group !== -1) {
+        s.type = groupType[s.group];
+      } else if (k === 0 && k < firstC && size <= 2 && sections.length > 2 && sections[1].group === -1) {
+        s.type = 'intro';
+      } else if (k > lastC && k === sections.length - 1 && (size <= Math.max(2, chorusLen / 2) || nearChorus(s) >= 0.5)) {
+        s.type = 'outro';
+      } else if (chorusBlocksBefore(k) >= 2 && k < lastC) {
+        s.type = 'bridge';
+      } else {
+        s.type = 'verse';
+      }
+    });
+
+    // 연속된 verse가 빈 줄 때문에 쪼개졌어도 번호는 각각 매김
+    sections.forEach(s => {
+      if (s.type === 'verse') { s.label = `Verse ${++verseNo}`; return; }
+      s.label = TYPE_NAMES[s.type];
+    });
+  }
+
+  const TYPE_NAMES = {
+    intro: 'Intro', verse: 'Verse', 'pre-chorus': 'Pre-Chorus', chorus: 'Chorus',
+    'post-chorus': 'Post-Chorus', refrain: 'Refrain', bridge: 'Bridge', outro: 'Outro',
+  };
+
+  // ---------- 공개 API ----------
+  function segment(text, options) {
+    const opt = Object.assign({}, DEFAULTS, options);
+    const lines = parseLines(text);
+    const n = lines.length;
+    if (!n) return { lines: [], ssm: [], groups: [], sections: [] };
+
+    const ssm = buildSSM(lines);
+    const runs = findRuns(ssm, opt);
+    const pieces = buildPieces(runs, n);
+    const groups = groupPieces(pieces, runs);
+    const sections = buildSections(lines, pieces);
+    label(sections, groups, ssm);
+
+    return {
+      lines: lines.map(l => l.text),
+      ssm: ssm.map(r => Array.from(r, v => Math.round(v * 100) / 100)), // 히트맵 시각화용
+      groups: groups.map(g => ({ id: g.id, len: g.len, occurrences: g.occ.map(o => [o.s, o.e]) })),
+      sections: sections.map(s => ({
+        label: s.label, type: s.type, group: s.group,
+        start: s.start, end: s.end, // [start, end) 줄 인덱스
+        lines: lines.slice(s.start, s.end).map(l => l.text),
+      })),
+    };
+  }
+
+  // [Verse 1] ... 형식 텍스트로 출력 (lyrics-structure 등 파서와 호환)
+  function toTaggedText(result) {
+    return result.sections.map(s => `[${s.label}]\n${s.lines.join('\n')}`).join('\n\n');
+  }
+
+  // 반복되는 구절은 처음 한 번만 남긴 정리본
+  //  labels: [Verse 1] 같은 라벨 포함 여부 (기본 true)
+  //  markRepeats: 생략된 자리에 "[Chorus 반복]" 표시 (기본 false)
+  function toDedupedText(result, options) {
+    const o = Object.assign({ labels: true, markRepeats: false }, options);
+    const seen = new Set();
+    const out = [];
+    for (const s of result.sections) {
+      if (s.group !== -1 && seen.has(s.group)) {
+        if (o.markRepeats) out.push(`[${s.label} 반복]`);
+        continue;
+      }
+      if (s.group !== -1) seen.add(s.group);
+      out.push((o.labels ? `[${s.label}]\n` : '') + s.lines.join('\n'));
+    }
+    return out.join('\n\n');
+  }
+
+  return { segment, toTaggedText, toDedupedText, normalize, DEFAULTS };
+});
+
+</script>
+<script>
+const $ = id => document.getElementById(id);
+const COLORS = {intro:'--intro',verse:'--verse','pre-chorus':'--pre',chorus:'--chorus','post-chorus':'--post',refrain:'--refrain',bridge:'--bridge',outro:'--outro'};
+const NAMES = {intro:'Intro',verse:'Verse','pre-chorus':'Pre-Chorus',chorus:'Chorus','post-chorus':'Post-Chorus',refrain:'Refrain',bridge:'Bridge',outro:'Outro'};
+const css = v => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+const colorOf = t => css(COLORS[t] || '--verse');
+
+const SAMPLE = `창문 너머로 비가 내리던 밤
+식은 커피 한 잔을 들고 서 있었지
+
+아직도 네 목소리가 들려
+멀어진 거리만큼 더 선명해
+
+다시 돌아와 줘 그날의 우리처럼
+아무 말 없이 웃던 그 계절처럼
+시간이 멈춰도 괜찮아
+네가 있다면 난 괜찮아
+
+버스 창가에 기대어 졸던 오후
+네가 남긴 노래를 혼자 흥얼거려
+
+아직도 네 목소리가 들려
+멀어진 거리만큼 더 선명해
+
+다시 돌아와 줘 그날의 우리처럼
+아무 말 없이 웃던 그 계절처럼
+시간이 멈춰도 괜찮아
+네가 있다면 난 괜찮아
+
+언젠가 이 길 끝에서
+우연처럼 마주친다면
+그땐 먼저 손을 내밀게
+
+다시 돌아와 줘 그날의 우리처럼
+아무 말없이 웃던 그 계절 처럼
+시간이 멈춰도 괜찮아
+네가 있다면 난 괜찮아
+
+네가 있다면 난 괜찮아`;
+
+let result = null, lineType = [];
+
+function analyze() {
+  const text = $('input').value;
+  try { localStorage.setItem('lyrics-draft', text); } catch (e) {}
+  result = LyricsSegmenter.segment(text, {
+    threshold: +$('th').value, minRunLength: +$('mr').value, gapTolerance: +$('gt').value,
+  });
+  lineType = [];
+  result.sections.forEach(s => { for (let k = s.start; k < s.end; k++) lineType[k] = s.type; });
+  renderSections(); renderSSM(); renderLegend();
+  $('tagged').textContent = result.sections.length ? LyricsSegmenter.toTaggedText(result) : '—';
+  renderDeduped();
+}
+
+function renderDeduped() {
+  $('deduped').textContent = result && result.sections.length
+    ? LyricsSegmenter.toDedupedText(result, { labels: $('dLabels').checked, markRepeats: $('dMarks').checked })
+    : '—';
+}
+$('dLabels').onchange = renderDeduped;
+$('dMarks').onchange = renderDeduped;
+
+function renderSections() {
+  const box = $('sections'), sum = $('summary');
+  box.innerHTML = ''; sum.innerHTML = '';
+  if (!result.sections.length) { box.innerHTML = '<div class="empty">분석할 가사가 없어요</div>'; return; }
+  result.sections.forEach((s, i) => {
+    const c = colorOf(s.type);
+    const chip = document.createElement('button');
+    chip.className = 'chip'; chip.style.background = c; chip.textContent = s.label;
+    chip.onclick = () => { const el = $('sec' + i); el.scrollIntoView({behavior:'smooth', block:'center'}); el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash'); };
+    sum.appendChild(chip);
+    const d = document.createElement('div');
+    d.className = 'sec'; d.id = 'sec' + i; d.style.color = c; d.style.borderColor = c;
+    d.innerHTML = `<div class="lbl"><span>${s.label}</span><span>${s.start + 1}–${s.end}줄</span></div><div class="txt"></div>`;
+    d.querySelector('.txt').textContent = s.lines.join('\n');
+    box.appendChild(d);
+  });
+}
+
+function renderSSM() {
+  const cv = $('ssm'), n = result.lines.length;
+  const size = Math.min(320, cv.parentElement.clientWidth || 320);
+  const band = 6, cell = Math.max(1, Math.floor((size - band) / Math.max(n, 1)));
+  const W = band + cell * n;
+  const dpr = window.devicePixelRatio || 1;
+  cv.width = W * dpr; cv.height = W * dpr; cv.style.width = W + 'px'; cv.style.height = W + 'px';
+  const ctx = cv.getContext('2d'); ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, W, W);
+  const ink = css('--ink');
+  for (let i = 0; i < n; i++) {
+    ctx.fillStyle = colorOf(lineType[i]);
+    ctx.fillRect(band + i * cell, 0, cell, band - 2);
+    ctx.fillRect(0, band + i * cell, band - 2, cell);
+    for (let j = 0; j < n; j++) {
+      const v = result.ssm[i][j];
+      if (v < 0.15) continue;
+      ctx.globalAlpha = Math.pow(v, 1.6);
+      ctx.fillStyle = ink;
+      ctx.fillRect(band + j * cell, band + i * cell, cell, cell);
+    }
+    ctx.globalAlpha = 1;
+  }
+  cv._geo = { band, cell, n };
+}
+
+function pick(ev) {
+  const cv = $('ssm'), g = cv._geo; if (!g || !g.n) return;
+  const r = cv.getBoundingClientRect();
+  const pt = ev.touches ? ev.touches[0] : ev;
+  const x = Math.floor((pt.clientX - r.left - g.band) / g.cell), y = Math.floor((pt.clientY - r.top - g.band) / g.cell);
+  if (x < 0 || y < 0 || x >= g.n || y >= g.n) return;
+  const esc = s => s.replace(/[&<>]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;'}[c]));
+  $('hint').innerHTML = `유사도 <b>${result.ssm[y][x].toFixed(2)}</b><br>${y + 1}줄: <b>${esc(result.lines[y])}</b><br>${x + 1}줄: <b>${esc(result.lines[x])}</b>`;
+}
+$('ssm').addEventListener('mousemove', pick);
+$('ssm').addEventListener('touchstart', e => { pick(e); }, {passive:true});
+$('ssm').addEventListener('touchmove', e => { pick(e); }, {passive:true});
+
+function renderLegend() {
+  const used = [...new Set(result.sections.map(s => s.type))];
+  $('legend').innerHTML = used.map(t => `<span><i style="background:${colorOf(t)}"></i>${NAMES[t]}</span>`).join('');
+}
+
+['th','mr','gt'].forEach(id => $(id).addEventListener('input', () => {
+  $(id + 'v').textContent = id === 'th' ? (+$(id).value).toFixed(2) : $(id).value;
+  if ($('input').value.trim()) analyze();
+}));
+$('run').onclick = analyze;
+$('sample').onclick = () => { $('input').value = SAMPLE; analyze(); };
+$('clear').onclick = () => { $('input').value = ''; analyze(); };
+async function copyFrom(srcId, msgId) {
+  try { await navigator.clipboard.writeText($(srcId).textContent); $(msgId).textContent = '복사했어요'; }
+  catch (e) { $(msgId).textContent = '복사가 막혀 있어요. 위 텍스트를 직접 선택해 주세요'; }
+  setTimeout(() => $(msgId).textContent = '', 2500);
+}
+$('copy').onclick = () => copyFrom('tagged', 'copied');
+$('copyD').onclick = () => copyFrom('deduped', 'copiedD');
+let rt; window.addEventListener('resize', () => { clearTimeout(rt); rt = setTimeout(() => result && renderSSM(), 150); });
+
+(function init() {
+  let draft = null;
+  try { draft = localStorage.getItem('lyrics-draft'); } catch (e) {}
+  $('input').value = draft && draft.trim() ? draft : SAMPLE;
+  analyze();
+})();
+</script>
+</body>
+</html>

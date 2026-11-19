@@ -1,0 +1,19 @@
+# Cloudflare Worker 설정 — GitHub Pages 배포용 벅스 프록시 (proxy/worker.mjs)
+#
+# 처음 한 번:
+#   1) npx wrangler login              ← Cloudflare 계정으로 로그인 (무료 플랜으로 충분)
+#   2) 아래 ALLOWED_ORIGINS 의 YOUR-GITHUB-ID 를 본인 GitHub 아이디로 바꿈
+#   3) npm run proxy:deploy            ← https://easylyrics-bugs-proxy.<계정>.workers.dev 주소가 나옴
+#   4) GitHub 저장소 Settings → Secrets and variables → Actions → Variables 에
+#      BUGS_PROXY_URL = https://easylyrics-bugs-proxy.<계정>.workers.dev/bugs  를 추가
+#
+# 로컬에서 Worker 를 띄워 보려면: npm run proxy:dev  (http://localhost:8787)
+
+name = "easylyrics-bugs-proxy"
+main = "worker.mjs"
+compatibility_date = "2025-06-01"
+
+[vars]
+# 이 프록시를 써도 되는 사이트 (쉼표로 구분, 끝에 / 없이). GitHub Pages 주소는 경로 없이 도메인까지만 적음.
+# http://localhost:5173 은 npm run dev 에서 이 Worker 를 시험할 때용. 필요 없으면 지워도 됨.
+ALLOWED_ORIGINS = "https://YOUR-GITHUB-ID.github.io,http://localhost:5173"
