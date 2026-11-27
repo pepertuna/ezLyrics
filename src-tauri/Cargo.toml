@@ -1,0 +1,43 @@
+[package]
+name = "easylyrics"
+version = "0.1.0"
+description = "easyLyrics - 가사 구절 분석기"
+authors = ["pepertuna"]
+license = ""
+repository = ""
+edition = "2024"
+rust-version = "1.90"
+
+# See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
+
+[lib]
+name = "easylyrics_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2.7.6", features = [] }
+
+[dependencies]
+serde_json = "1.0"
+serde = { version = "1.0", features = ["derive"] }
+log = "0.4"
+tauri = { version = "2.12.7", features = [] }
+tauri-plugin-log = "2"
+# 벅스는 CORS 를 허용하지 않아 웹뷰의 fetch 로는 못 읽음 → Rust 쪽에서 대신 요청 (프록시 불필요)
+# 기본 기능 중 cookies 는 끔: 켜 두면 AppData 에 .cookies 파일을 남기는데 벅스 조회엔 쿠키가 필요 없음
+# TLS 는 native-tls(Windows 인증서 저장소 사용): 회사·학교망이나 보안 프로그램이 HTTPS 를 검사하는 PC 에서도
+# 그 PC 가 믿는 인증서로 접속됨 (rustls 의 내장 인증서 목록으로는 이런 환경에서 접속이 실패함)
+tauri-plugin-http = { version = "2", default-features = false, features = ["native-tls", "http2", "charset", "system-proxy"] }
+tauri-plugin-opener = "2"
+
+[features]
+# 포터블 빌드(npm run app:portable)용: 웹뷰 데이터를 AppData 대신 exe 옆 폴더에 저장
+portable = []
+
+# 배포용 빌드 크기 줄이기
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = "s"
+panic = "abort"
+strip = true

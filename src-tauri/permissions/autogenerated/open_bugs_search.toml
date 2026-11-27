@@ -1,0 +1,11 @@
+# Automatically generated - DO NOT EDIT!
+
+[[permission]]
+identifier = "allow-open-bugs-search"
+description = "Enables the open_bugs_search command without any pre-configured scope."
+commands.allow = ["open_bugs_search"]
+
+[[permission]]
+identifier = "deny-open-bugs-search"
+description = "Denies the open_bugs_search command without any pre-configured scope."
+commands.deny = ["open_bugs_search"]

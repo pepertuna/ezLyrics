@@ -121,6 +121,15 @@ export const TYPE_NAMES: Record<SectionType, string> = {
   outro: 'Outro',
 };
 
+/** 복사할 때 쓰는 한글 태그 이름 (toKoreanTags) */
+export const TYPE_NAMES_KO: Record<SectionType, string> = {
+  verse: '구절',
+  'pre-chorus': '프리코러스',
+  chorus: '코러스',
+  bridge: '브릿지',
+  outro: '아웃트로',
+};
+
 // 세부 분류 → 큰 갈래.
 //  intro       → verse  (후렴 전에 나오는 짧은 도입부)
 //  post-chorus → chorus (후렴 바로 뒤에 붙어 반복되는 구간)
@@ -459,12 +468,20 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
   const chorusBlocksBefore = (k: number): number =>
     chorusIdx.filter((c, i) => c < k && chorusIdx[i - 1] !== c - 1).length;
 
+  const last = sections.length - 1;
   const typeOf = (s: RawSection, k: number): DetailedType => {
     const size = s.end - s.start;
     if (s.group !== -1) return groupType[s.group];
     if (k === 0 && k < firstC && size <= 2 && sections.length > 2 && sections[1].group === -1) return 'intro';
-    if (k > lastC && k === sections.length - 1 && (size <= Math.max(2, chorusLen / 2) || nearChorus(s) >= 0.5)) return 'outro';
-    if (chorusBlocksBefore(k) >= 2 && k < lastC) return 'bridge';
+    if (k > lastC && k === last) {
+      if (size <= Math.max(2, chorusLen / 2) || nearChorus(s) >= 0.5) return 'outro';
+      // 마지막 후렴 뒤에 다른 구절이 먼저 있었으면(그게 브릿지) 이건 곡을 마무리하는 부분.
+      // 마지막 후렴이 변형돼 반복으로 안 잡힌 경우에 흔함 (… Chorus · Bridge · 변형 후렴)
+      if (k - 1 > lastC && chorusBlocksBefore(k) >= 2) return 'outro';
+    }
+    // 후렴이 두 번 나온 뒤의 반복 없는 구절 = 브릿지.
+    // 뒤에 후렴이 또 나오는 경우뿐 아니라, 곡 끝까지 후렴이 다시 안 나오고 그 뒤에 구절이 더 있는 경우도 포함
+    if (chorusBlocksBefore(k) >= 2 && k < last) return 'bridge';
     return 'verse';
   };
 
@@ -562,13 +579,30 @@ function finalizeEdit(result: SegmentResult, sections: Section[]): SegmentResult
 }
 
 /**
- * index 번째 구절의 태그를 바꿈. 같은 내용이 반복되는 구절은 전부 함께 바뀜.
- * 예) Chorus 로 나온 구절을 Verse 로.
+ * index 번째 구절의 태그를 바꿈. 예) Chorus 로 나온 구절을 Verse 로.
+ * withRepeats 가 true(기본)면 같은 내용이 반복되는 구절도 전부 함께 바뀌고, false 면 그 구절만 바뀜.
  */
-export function retagSection(result: SegmentResult, index: number, type: SectionType): SegmentResult {
+export function retagSection(
+  result: SegmentResult,
+  index: number,
+  type: SectionType,
+  options: { withRepeats?: boolean } = {},
+): SegmentResult {
   const target = result.sections[index];
-  if (!target || target.type === type) return result;
-  return finalizeEdit(result, result.sections.map(s => (sameUnit(s, target) ? { ...s, type } : s)));
+  if (!target) return result;
+  const withRepeats = options.withRepeats ?? true;
+  const hit = (s: Section) => (withRepeats ? sameUnit(s, target) : s === target);
+  if (result.sections.every(s => !hit(s) || s.type === type)) return result;
+  return finalizeEdit(result, result.sections.map(s => (hit(s) ? { ...s, type } : s)));
+}
+
+/** index 번째 구절과 가사가 같은데(같은 반복 그룹) 태그가 다른 구절들의 인덱스 */
+export function repeatsWithOtherType(result: SegmentResult, index: number): number[] {
+  const target = result.sections[index];
+  if (!target || target.group === -1) return [];
+  return result.sections.flatMap((s, k) =>
+    k !== index && s.group === target.group && s.type !== target.type ? [k] : [],
+  );
 }
 
 /**
@@ -672,4 +706,23 @@ export function toDedupedText(result: SegmentResult, options?: Partial<DedupeOpt
     out.push((o.labels ? `[${s.label}]\n` : '') + once.join('\n') + mark);
   }
   return out.join('\n\n');
+}
+
+// 영어 태그 이름 → 한글 (긴 이름부터 맞춰 보게 정렬: "Pre-Chorus" 가 "Chorus" 보다 먼저)
+const KO_BY_NAME = new Map(
+  (Object.keys(TYPE_NAMES) as SectionType[]).map(t => [TYPE_NAMES[t], TYPE_NAMES_KO[t]]),
+);
+const TAG_LINE_RE = new RegExp(
+  `^\\[(${[...KO_BY_NAME.keys()].sort((a, b) => b.length - a.length).join('|')})(?: (\\d+))?((?: 반복| ×\\d+)?)\\]$`,
+  'gm',
+);
+
+/**
+ * 라벨 줄만 한글 괄호 표기로 바꿈 (가사 줄은 그대로).
+ *  [Verse 1] → (구절 1) · [Chorus] → (코러스) · [Chorus 2 반복] → (코러스 2 반복) · [Bridge ×2] → (브릿지 ×2)
+ */
+export function toKoreanTags(text: string): string {
+  return text.replace(TAG_LINE_RE, (_, name: string, num: string | undefined, rest: string) =>
+    `(${KO_BY_NAME.get(name)}${num ? ` ${num}` : ''}${rest})`,
+  );
 }

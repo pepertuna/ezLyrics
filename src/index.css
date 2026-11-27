@@ -587,26 +587,125 @@ pre {
 .foldSection summary:focus-visible {
   outline: 2px solid var(--accent);
 }
-/* 구절 구조: 태그를 바꾸는 드롭다운 (라벨 글씨처럼 보이게) */
-.tagSelect {
-  margin: -2px 0 -2px -5px;
-  padding: 2px 4px;
-  border: 1px solid transparent;
+/* 구절 구조: 맨 위의 곡 구조 띠 (구절 길이에 비례, 누르면 그 구절로 이동) */
+.structStrip {
+  display: flex;
+  gap: 3px;
+  margin: 2px 0 10px;
+}
+.structBlock {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 30px;
+  padding: 0 3px;
+  border: 0;
+  border-bottom: 3px solid currentColor;
+  border-radius: 4px 4px 0 0;
+  background: color-mix(in srgb, currentColor 16%, transparent);
+  font: 600 11px "JetBrains Mono", monospace;
+  cursor: pointer;
+}
+.structBlock span {
+  display: block;
+  overflow: hidden;
+  color: var(--ink);
+  white-space: nowrap;
+  text-overflow: clip;
+}
+.structBlock:hover {
+  background: color-mix(in srgb, currentColor 30%, transparent);
+}
+.structBlock:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* 구절 구조: 구절 카드 (고르면 숫자키로 태그를 바꿀 수 있음) */
+.sec:focus {
+  outline: none;
+}
+.sec:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+/* 태그 칩: 누르면 태그 메뉴가 열림 */
+.tagChip {
+  margin: -2px 0 -2px -6px;
+  padding: 2px 6px;
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
   border-radius: 6px;
   background: transparent;
   color: inherit;
   font: inherit;
   cursor: pointer;
 }
-.tagSelect:hover {
+.tagChip:hover,
+.tagChip[aria-expanded="true"] {
   border-color: currentColor;
+  background: color-mix(in srgb, currentColor 10%, transparent);
 }
-.tagSelect:focus-visible {
+.tagChip:focus-visible {
   outline: 2px solid var(--accent);
 }
-.tagSelect option {
+.tagMenu {
+  display: flex;
+  flex-direction: column;
+  width: 190px;
+  margin: 4px 0 6px -6px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
   background: var(--panel);
+}
+.tagMenuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
   color: var(--ink);
+  font: 500 13px "Noto Sans KR", sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+.tagMenuItem:hover,
+.tagMenuItem:focus-visible {
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+  outline: none;
+}
+.tagMenuItem[aria-checked="true"] {
+  font-weight: 700;
+}
+.tagMenuItem kbd {
+  margin-left: auto;
+  color: var(--muted);
+  font: 12px "JetBrains Mono", monospace;
+}
+.tagDot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex: none;
+}
+/* 태그를 바꾼 뒤 "가사가 같은 구절도 함께 바꿀까요?" */
+.retagNote {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 12px;
+  margin: -2px 0 8px;
+  padding: 8px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.retagNoteActions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 .tagHint {
   display: flex;
@@ -618,11 +717,21 @@ pre {
   font-size: 12px;
   color: var(--muted);
 }
-/* 구절 구조: 구절 머리의 "위와 합치기" 버튼 */
-.lblSide {
-  display: inline-flex;
+/* 구절 구조: 구절 사이 경계선과 "위와 합치기" 버튼 (항상 보임) */
+.secBoundary {
+  display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  margin: -2px 0;
+}
+.secBoundary::before,
+.secBoundary::after {
+  content: "";
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+.secBoundary::before {
+  flex: 0 0 12px;
 }
 .secAction {
   padding: 1px 7px;
@@ -640,47 +749,56 @@ pre {
 .secAction:focus-visible {
   outline: 2px solid var(--accent);
 }
-/* 구절 구조: 줄에 커서를 올리면 그 줄 위에 점선과 "여기부터 나누기" 버튼이 나타남 */
+/* 구절 구조: 줄 사이 틈. 구절에 커서를 올리면 틈마다 옅은 점선이 보이고,
+   틈에 커서를 올리면 진한 점선과 "여기서 나누기" 버튼이 나타남 */
 .sec .txt {
   white-space: normal;
 }
 .ln {
-  position: relative;
   white-space: pre-wrap;
 }
-.ln.canSplit:hover::before,
-.ln.canSplit:focus-within::before {
+.sec .ln {
+  color: var(--ink);
+}
+.splitGap {
+  position: relative;
+  z-index: 1;
+  height: 10px;
+  margin: -5px -8px;
+}
+.splitGap::before {
   content: "";
   position: absolute;
-  left: -8px;
-  right: -8px;
-  top: -1px;
-  border-top: 1px dashed currentColor;
+  left: 0;
+  right: 0;
+  top: 50%;
+  border-top: 1px dashed var(--muted);
+  opacity: 0;
   pointer-events: none;
+}
+.sec:hover .splitGap::before {
+  opacity: 0.3;
+}
+.splitGap:hover::before,
+.splitGap:focus-within::before {
+  opacity: 1;
 }
 .splitBtn {
   position: absolute;
-  right: 0;
+  right: 8px;
   top: 50%;
   transform: translateY(-50%);
   padding: 1px 8px;
   border: 1px solid currentColor;
   border-radius: 6px;
   background: var(--panel);
-  color: inherit;
+  color: var(--muted);
   font: 500 12px "Noto Sans KR", sans-serif;
   cursor: pointer;
   opacity: 0;
   pointer-events: none;
 }
-.sec .ln {
-  color: var(--ink);
-}
-.sec .splitBtn,
-.sec .ln.canSplit::before {
-  color: var(--muted);
-}
-.ln.canSplit:hover > .splitBtn,
+.splitGap:hover > .splitBtn,
 .splitBtn:focus-visible {
   opacity: 1;
   pointer-events: auto;
@@ -717,6 +835,25 @@ pre {
   font-size: 13px;
   color: var(--muted);
 }
+.resultsBarActions {
+  display: flex;
+  gap: 6px;
+}
+/* 실패 원인 (다른 PC 에서 문제가 생겼을 때 확인용) */
+.errorDetail {
+  max-width: 440px;
+  margin: 8px auto 0;
+  padding: 0 20px;
+  text-align: center;
+  font: 400 12px "JetBrains Mono", monospace;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.copyNote {
+  margin: 6px 0 0;
+  font-size: 12px;
+  color: var(--muted);
+}
 /* 검색박스 아래 "가사 직접 입력하기" 텍스트 버튼 */
 .manualEntry {
   text-align: center;
@@ -740,6 +877,27 @@ pre {
 }
 .textBtn:focus-visible {
   outline: 2px solid var(--accent);
+}
+/* 벅스가 검색을 막았을 때 안내 */
+.blockedHelp {
+  max-width: 440px;
+  margin: 24px auto 0;
+  padding: 0 20px;
+  line-height: 1.7;
+}
+.blockedHelp p {
+  margin: 0 0 6px;
+  color: var(--ink);
+}
+.blockedHelp ol {
+  margin: 0;
+  padding-left: 1.3em;
+  text-align: left;
+}
+.textBtn.inlineBtn {
+  padding: 0 2px;
+  color: var(--accent);
+  font-size: inherit;
 }
 /* 검색 결과 상자 위의 "검색 결과 N곡 · 닫기" 줄 */
 .resultsBar {

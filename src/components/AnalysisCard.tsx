@@ -1,9 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import {
   mergeWithNext,
+  repeatsWithOtherType,
   retagSection,
   splitSection,
   toDedupedText,
+  toKoreanTags,
+  TYPE_NAMES,
+  type SectionType,
   type SegmentResult,
 } from "../lib/lyricsSegmenter";
 import { SectionList } from "./SectionList";
@@ -72,12 +76,59 @@ export function AnalysisCard({
   const result = steps[steps.length - 1] ?? analyzed;
   const edited = steps.length > 0;
 
+  // 태그를 바꾼 구절(시작 줄). 가사가 같은 다른 구절은 그대로 두고, 함께 바꿀지 그 구절 아래에서 물어봄
+  const [retagged, setRetagged] = useState<number | null>(null);
+
   // 바뀐 게 없으면(같은 결과가 돌아오면) 단계로 쌓지 않음
   const update = (next: SegmentResult) => {
+    setRetagged(null);
     if (next !== result) setEdit({ base: analyzed, steps: [...steps, next] });
   };
-  const undo = () => setEdit({ base: analyzed, steps: steps.slice(0, -1) });
-  const reset = () => setEdit({ base: analyzed, steps: [] });
+  const undo = () => {
+    setRetagged(null);
+    setEdit({ base: analyzed, steps: steps.slice(0, -1) });
+  };
+  const reset = () => {
+    setRetagged(null);
+    setEdit({ base: analyzed, steps: [] });
+  };
+
+  // 태그는 기본으로 그 구절만 바꿈 (가사가 같은 구절까지 몰래 바뀌지 않도록)
+  const changeType = (index: number, type: SectionType) => {
+    const next = retagSection(result, index, type, { withRepeats: false });
+    update(next);
+    if (next !== result && repeatsWithOtherType(next, index).length) {
+      setRetagged(next.sections[index].start);
+    }
+  };
+
+  // 태그를 바꾼 구절 바로 아래: "가사가 같은 구절도 함께 바꿀까요?"
+  const retagNote = (index: number) => {
+    const s = result.sections[index];
+    if (retagged === null || s.start !== retagged) return null;
+    const others = repeatsWithOtherType(result, index);
+    if (!others.length) return null;
+    const names = [...new Set(others.map((k) => result.sections[k].label))].join(" · ");
+    return (
+      <div className="retagNote" role="status">
+        <span>
+          가사가 같은 {names} {others.length}곳은 그대로 두었어요.
+        </span>
+        <span className="retagNoteActions">
+          <button
+            type="button"
+            className="editorBtn"
+            onClick={() => update(retagSection(result, index, s.type))}
+          >
+            모두 {TYPE_NAMES[s.type]}로 바꾸기
+          </button>
+          <button type="button" className="secAction" onClick={() => setRetagged(null)}>
+            그대로 두기
+          </button>
+        </span>
+      </div>
+    );
+  };
 
   // Ctrl+Z (맥은 ⌘Z) 로 한 단계 되돌리기.
   // 입력창에서 누른 것은 글자 되돌리기이므로 건드리지 않고, 카드가 닫혀 있을 때도 무시
@@ -132,8 +183,8 @@ export function AnalysisCard({
           <summary>구절 구조</summary>
           <div className="tagHint">
             <span>
-              태그를 눌러 바꾸고, "위와 합치기"로 두 구절을 합치고, 줄에 커서를
-              올려 그 줄부터 새 구절로 나눌 수 있어요.
+              태그를 누르거나 구절을 고른 뒤 숫자키 1~5로 태그를 바꿔요. 구절
+              사이의 "위와 합치기"로 합치고, 줄 사이에 커서를 올려 나눠요.
             </span>
             <span className="tagHintActions">
               <button
@@ -157,11 +208,10 @@ export function AnalysisCard({
           </div>
           <SectionList
             sections={result.sections}
-            onChangeType={(index, type) =>
-              update(retagSection(result, index, type))
-            }
+            onChangeType={changeType}
             onMergeUp={(index) => update(mergeWithNext(result, index - 1))}
             onSplit={(index, at) => update(splitSection(result, index, at))}
+            afterSection={retagNote}
           />
         </details>
 
@@ -184,8 +234,24 @@ export function AnalysisCard({
             반복 위치 표시
           </label>
         </div>
-        <pre>{deduped || "—"}</pre>
-        <CopyButton text={deduped} label="정리본 복사" />
+        {/* 화면에는 [Verse 1] 로 보여 주고, 복사할 때는 (구절 1) 처럼 한글 태그로 바꿈.
+            복사 버튼뿐 아니라 직접 드래그해서 Ctrl+C 로 복사해도 똑같이 바뀜 */}
+        <pre
+          onCopy={(e) => {
+            const selected = window.getSelection()?.toString();
+            if (!selected) return;
+            e.preventDefault();
+            e.clipboardData.setData("text/plain", toKoreanTags(selected));
+          }}
+        >
+          {deduped || "—"}
+        </pre>
+        <CopyButton text={toKoreanTags(deduped)} label="정리본 복사" />
+        {dedupeLabels && deduped && (
+          <p className="copyNote">
+            복사하면 [Verse 1] 같은 태그는 (구절 1)처럼 한글로 바뀌어요.
+          </p>
+        )}
       </div>
     </section>
   );

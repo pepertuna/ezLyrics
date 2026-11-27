@@ -8,9 +8,10 @@
  *   - Node 배포 서버 (server.mjs)
  * 허용 경로나 요청 헤더를 바꿀 때는 이 파일만 고치면 된다.
  *
- * 아무 주소나 대신 요청해 주는 "열린 프록시"가 되지 않도록 앱이 쓰는 두 경로만 허용한다.
+ * 아무 주소나 대신 요청해 주는 "열린 프록시"가 되지 않도록 앱이 쓰는 경로만 허용한다.
  *   /search/integrated?q=검색어   → 통합검색 (q 외의 쿼리는 버림)
  *   /track/숫자                   → 곡 상세(가사)
+ *   /player/lyrics/T/숫자         → 싱크 가사 (줄마다 시각. 구절 경계를 찾는 데 씀)
  */
 
 export const TARGET = 'https://music.bugs.co.kr';
@@ -30,6 +31,7 @@ export function toBugsUrl(pathAndQuery) {
     return `${TARGET}/search/integrated?q=${encodeURIComponent(q)}`;
   }
   if (/^\/track\/\d{1,12}$/.test(url.pathname)) return `${TARGET}${url.pathname}`;
+  if (/^\/player\/lyrics\/T\/\d{1,12}$/.test(url.pathname)) return `${TARGET}${url.pathname}`;
   return null;
 }
 
