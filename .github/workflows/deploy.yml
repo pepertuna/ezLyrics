@@ -2,9 +2,10 @@
 #
 # 처음 한 번 (GitHub 저장소 Settings):
 #   1) Pages → Build and deployment → Source 를 "GitHub Actions" 로
-#   2) Secrets and variables → Actions → Variables 탭 → New repository variable
+#   2) (선택) Worker 주소가 바뀌면 Secrets and variables → Actions → Variables 탭 → New repository variable
 #        이름: BUGS_PROXY_URL
 #        값:   https://easylyrics-bugs-proxy.<계정>.workers.dev/bugs   (proxy/wrangler.toml 참고)
+#      변수가 없으면 아래 build 단계의 기본 주소를 씀
 #
 # GitHub Pages 는 파일만 올려 주므로 벅스 프록시는 Cloudflare Worker 로 따로 돌린다.
 name: Deploy to GitHub Pages
@@ -34,21 +35,13 @@ jobs:
           node-version: 22
           cache: npm
 
-      # 프록시 주소 없이 배포하면 화면은 뜨지만 곡 검색 · 가사가 전부 실패하므로 여기서 멈춤
-      - name: Check BUGS_PROXY_URL
-        env:
-          BUGS_PROXY_URL: ${{ vars.BUGS_PROXY_URL }}
-        run: |
-          if [ -z "$BUGS_PROXY_URL" ]; then
-            echo "::error::저장소 변수 BUGS_PROXY_URL 이 없어요. Settings → Secrets and variables → Actions → Variables 에 Worker 주소(…/bugs)를 넣어 주세요."
-            exit 1
-          fi
-
       - run: npm ci
 
+      # 벅스 프록시(Cloudflare Worker) 주소. 저장소 변수 BUGS_PROXY_URL 이 있으면 그 값을 쓰고,
+      # 없으면 지금 배포된 Worker 주소를 씀 (공개 웹 번들에 들어가는 주소라 숨길 값이 아님)
       - run: npm run build
         env:
-          VITE_BUGS_BASE: ${{ vars.BUGS_PROXY_URL }}
+          VITE_BUGS_BASE: ${{ vars.BUGS_PROXY_URL || 'https://easylyrics-bugs-proxy.pepertuna.workers.dev/bugs' }}
 
       - uses: actions/upload-pages-artifact@v3
         with:
