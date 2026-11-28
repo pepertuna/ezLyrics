@@ -82,6 +82,8 @@ interface Line {
   syl: number;
   /** 이 줄 앞에 빈 줄(또는 [Chorus] 같은 라벨 줄)이 있었는지 */
   breakBefore: boolean;
+  /** 빈 줄이 두 줄 이상이거나 라벨 줄로 나뉜, 더 강한 경계인지 */
+  strongBefore?: boolean;
 }
 interface Run {
   a: number;
@@ -213,6 +215,7 @@ function parseLines(text: string): Line[] {
     strong.push(first || blanks > 1 || tagged);
     blanks = 0; tagged = false;
   }
+  lines.forEach((l, i) => { l.strongBefore = strong[i]; });
   pairCouplets(lines, strong);
   // 줄마다 빈 줄을 넣어 둔 가사는 빈 줄이 연 구분 구실을 못 하므로 무시
   // (두 줄마다 넣은 가사는 위에서 두 연씩 짝지은 뒤라 여기 걸리지 않음)
@@ -457,6 +460,9 @@ function mergeCompanions(sections: RawSection[], lines: Line[]): RawSection[] | 
   const reliable = lines.filter((l, k) => k > 0 && l.breakBefore).length >= 2;
   const size = (x: RawSection) => x.end - x.start;
 
+  // 먼저 서로 늘 붙어 다니는 짝(A 뒤엔 늘 B, B 앞엔 늘 A)을 찾고, 없을 때만 한쪽 방향만 성립하는 한 줄짜리 짝을 합침.
+  // 예) 후렴 첫 줄이 앞 구절 뒤에도 늘 오지만(한쪽 방향) 후렴 몸통과는 서로 늘 붙어 다니면 후렴 쪽에 붙어야 함
+  for (const mutualOnly of [true, false])
   for (let i = 0; i + 1 < sections.length; i++) {
     const ga = sections[i].group, gb = sections[i + 1].group;
     if (ga === -1 || gb === -1 || ga === gb) continue;
@@ -483,14 +489,25 @@ function mergeCompanions(sections: RawSection[], lines: Line[]): RawSection[] | 
           : sections[h + 1].group === -1 && size(sections[h + 1]) === lenB));
       if (ok) bwd = fwd = true; else variants = [];
     }
-    if (!((fwd && bwd) || ((fwd || bwd) && (singleA || singleB)))) continue;
+    if (mutualOnly ? !(fwd && bwd) : !((fwd || bwd) && (singleA || singleB))) continue;
+    // 한 줄짜리 조각이 제 자신과 잇달아 나오면(후렴 안의 "주는 나의 힘이요" ×3 같은 훅) 다른 구절의 끝·첫 줄이 아니라
+    // 후렴의 일부이므로, 한쪽 방향만 성립하는 짝으로 여러 줄짜리 구절(앞 절 등)에 붙이지 않음
+    // (붙이면 앞 절이 후렴을 한 줄씩 먹어 들어감). 한 줄짜리끼리(훅 · 훅 · 훅 · 끝줄)는 합쳐도 됨
+    const selfAdjacent = (g: number) => occ.get(g)!.some(k => sections[k + 1]?.group === g);
+    if (!mutualOnly && ((singleA && !singleB && selfAdjacent(ga)) || (singleB && !singleA && selfAdjacent(gb)))) continue;
 
-    if (pairs.every(k => lines[sections[k + 1].start].breakBefore)) continue;
+    // 매번 빈 줄로 떨어져 있으면 일부러 나눈 연이므로 합치지 않음. 단 양쪽 다 두 줄 이하면 두 줄마다 빈 줄을 넣은 가사의
+    // 한 연이 갈라진 것일 수 있어 합침
+    const unitLen = (x: RawSection) => (x.end - x.start) / x.repeat;
+    const couplets = pairs.every(k => unitLen(sections[k]) <= 2 && unitLen(sections[k + 1]) <= 2
+      && !lines[sections[k + 1].start].strongBefore); // 빈 줄 두 줄 이상으로 나뉜 곳은 일부러 나눈 연
+    if (!couplets && pairs.every(k => lines[sections[k + 1].start].breakBefore)) continue;
     // 맞닿은 자리에서 한쪽이 곧바로 여러 번 되풀이됐다면 그쪽은 혼자서도 불리는 구절이다.
     // 양쪽 모두 한 구절 길이(되풀이된 쪽 4줄 이상, 상대 3줄 이상)면 (A 후렴 ×3 처럼) 따로 선 구절이므로 합치지 않고,
     // 그보다 짧은 조각이면 합침 (후렴 끝 두세 줄을 더 부르는 태그 등)
-    const unitLen = (x: RawSection) => (x.end - x.start) / x.repeat;
-    const own = (x: RawSection, other: RawSection) => x.repeat > 1 && unitLen(x) >= 4 && unitLen(other) >= 3;
+    // (곧바로 되풀이된 쪽이 4줄 이상이고, 상대가 3줄 이상이거나 그 절반도 안 되는 조각이면 따로 선 구절)
+    const own = (x: RawSection, other: RawSection) => x.repeat > 1 && unitLen(x) >= 4
+      && (unitLen(other) >= 3 || unitLen(x) >= 2 * unitLen(other));
     const standalone = pairs.some(k => own(sections[k], sections[k + 1]) || own(sections[k + 1], sections[k]));
     if (standalone) continue;
     // 한쪽이 반복 없는 다른 연과 같은 멜로디(같은 길이·줄마다 음절 수)면 따로 선 절이다.
@@ -809,6 +826,9 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
     // 여기부터는 반복 없는 구절 (또는 한 자리에서만 곧바로 되풀이되는 구절)
     const size = unitLen(s);
     if (k === 0 && k < firstC && size <= 2 && sections.length > 2 && sections[1].group === -1) return 'intro';
+    // 가사가 거의 그대로 후렴 줄인 조각(후렴 끝 두 줄을 한 번 더 부르는 태그 등)은 후렴의 일부,
+    // 마지막 후렴 뒤에 나오면 곡을 마무리하는 Outro
+    if (k > firstC && nearChorus(s) >= 0.9) return k > lastC ? 'outro' : 'refrain';
     const afterTwo = chorusBlocksBefore(k) >= 2;
     if (k > lastC && k === last) {
       // 브릿지가 이미 나왔으면 이건 곡을 마무리하는 부분.
@@ -833,8 +853,15 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
 
   const types = detailed.map(t => COARSE_TYPE[t]);
 
-  const labels = makeLabels(sections.map((s, k) => ({ type: types[k], group: s.group })));
-  return sections.map((s, k) => ({ ...s, type: types[k], label: labels[k] }));
+  // 곡 끝의 Outro 가 여러 조각으로 나뉘었으면(후렴 끝줄 태그 + 메아리 한 줄 등) 하나로 합침
+  const items: { s: RawSection; type: SectionType }[] = [];
+  sections.forEach((s, k) => {
+    const prev = items[items.length - 1];
+    if (prev && prev.type === 'outro' && types[k] === 'outro') prev.s = { ...prev.s, end: s.end, group: -1, repeat: 1 };
+    else items.push({ s, type: types[k] });
+  });
+  const labels = makeLabels(items.map(it => ({ type: it.type, group: it.s.group })));
+  return items.map((it, k) => ({ ...it.s, type: it.type, label: labels[k] }));
 }
 
 // 태그(큰 갈래)와 반복 그룹만 보고 표시용 라벨을 만듦.
@@ -890,7 +917,8 @@ function splitMergedLines(lines: Line[]): Atoms | null {
 }
 
 // 조각(atom) 기준 구간을 원래 줄 기준으로 되돌림. 한 줄의 두 조각 사이에 경계가 생기면 그 줄은 앞 구간에 둠.
-// 곧바로 되풀이(×N)는 줄 기준으로도 한 번 분량의 줄 수가 같을 때만 유지
+// 곧바로 되풀이(×N)는 줄 기준으로도 한 번 분량의 줄 수가 같을 때만 유지하고, 다르면(한 번은 두 줄, 다음엔 한 줄로
+// 적은 후렴) 한 번 분량마다 따로 떼어 같은 반복 구절로 둠 → "Chorus · Chorus" 로 보이고 정리본에는 한 번만 남음
 function sectionsToLines(sections: LabeledSection[], lineOf: number[], n: number): LabeledSection[] {
   const lineStart = (a: number): number =>
     a === 0 ? 0 : a >= lineOf.length ? n : lineOf[a] === lineOf[a - 1] ? lineOf[a] + 1 : lineOf[a];
@@ -899,14 +927,17 @@ function sectionsToLines(sections: LabeledSection[], lineOf: number[], n: number
     const start = lineStart(s.start);
     const end = k + 1 < sections.length ? lineStart(sections[k + 1].start) : n;
     if (start >= end) return;
-    let repeat = s.repeat;
-    if (repeat > 1) {
-      const unit = (s.end - s.start) / repeat;
-      const starts = Array.from({ length: repeat }, (_, r) => lineStart(s.start + r * unit));
-      const lens = starts.map((st, r) => (r + 1 < repeat ? starts[r + 1] : end) - st);
-      if (lens.some(x => x !== lens[0])) repeat = 1;
+    if (s.repeat > 1) {
+      const unit = (s.end - s.start) / s.repeat;
+      const starts = Array.from({ length: s.repeat }, (_, r) => lineStart(s.start + r * unit));
+      const ends = starts.map((_, r) => (r + 1 < s.repeat ? starts[r + 1] : end));
+      const lens = starts.map((st, r) => ends[r] - st);
+      if (lens.some(x => x !== lens[0])) {
+        starts.forEach((st, r) => { if (ends[r] > st) out.push({ ...s, start: st, end: ends[r], repeat: 1 }); });
+        return;
+      }
     }
-    out.push({ ...s, start, end, repeat });
+    out.push({ ...s, start, end });
   });
   return out;
 }
@@ -1101,6 +1132,210 @@ export function splitSection(result: SegmentResult, index: number, at: number): 
   return finalizeEdit(result, out);
 }
 
+/** reorganize 가 고친 내용 (화면 안내용) */
+export interface ReorganizeSummary {
+  /** 다른 곳과 모양을 맞추려고 나눈 구절 수 */
+  split: number;
+  /** 다른 곳과 모양을 맞추려고 합친 자리 수 */
+  merged: number;
+  /** 가사가 같은 구절과 태그를 맞춘 구절 수 */
+  retyped: number;
+  /** 가사가 같아서 새로 같은 구절(같은 번호)로 묶인 구절 수 */
+  linked: number;
+}
+
+/**
+ * 재정렬: 합치기 · 나누기 · 태그 바꾸기를 하다 보면 생기는 어긋남을 가사 내용 기준으로 다시 맞춤.
+ *  1) 모양 맞추기 — 어떤 구절의 가사가 다른 곳에서 잇달아 나오는 두 개 이상의 구절을 이어 붙인 것과 똑같으면
+ *     한 가지 모양으로 통일. options.focus(방금 합치거나 나눈 줄)가 걸린 쪽의 모양을 따르고, 없으면 더 많이
+ *     쓰인 모양(같으면 나눈 모양)을 따름. (예: 한 곳만 [Pre-Chorus | Chorus] 로 나눴으면 같은 가사를 모두 그렇게)
+ *     같은 구절 가사를 두세 번 이어 적은 한 구절(후렴 두 번을 한 구절로 합친 것 등)은 한 번씩 나눔
+ *  2) 묶기 — 가사가 완전히 같은(띄어쓰기 · 문장부호 · 줄 나눔 무시) 구절은 같은 반복 구절로 묶어 같은 번호를 씀.
+ *     이미 같은 반복 구절로 묶여 있던 것(한두 줄만 바꿔 부른 후렴 등)은 그대로 둠
+ *  3) 태그 맞추기 — 같은 반복 구절은 가장 많이 쓰인 태그로 통일 (같으면 처음 나온 구절의 태그)
+ *  4) 곧바로 이어 나오는 같은 가사는 ×N 으로 접음
+ * 바뀐 게 없으면 원래 결과를 그대로 돌려줌 (result 가 같은 객체).
+ */
+export function reorganize(
+  result: SegmentResult,
+  options: { focus?: number } = {},
+): { result: SegmentResult; summary: ReorganizeSummary } {
+  const summary: ReorganizeSummary = { split: 0, merged: 0, retyped: 0, linked: 0 };
+  const lineKeys = result.lines.map(normalize);
+
+  // 한 번 분량(×N 은 N 개로 펼침) 단위로 작업
+  interface Unit { start: number; end: number; type: SectionType; group: number }
+  let units: Unit[] = result.sections.flatMap(sec => {
+    const len = (sec.end - sec.start) / sec.repeat;
+    return Array.from({ length: sec.repeat }, (_, r) => ({
+      start: sec.start + r * len, end: sec.start + (r + 1) * len, type: sec.type, group: sec.group,
+    }));
+  });
+  const keyOf = (u: Unit) => lineKeys.slice(u.start, u.end).join('\n'); // 줄 나눔까지 같은지
+  const flatOf = (u: Unit) => lineKeys.slice(u.start, u.end).join(''); // 줄 나눔은 무시한 가사 전체
+  const size = (u: Unit) => u.end - u.start;
+
+  const covers = (u: Unit) => options.focus !== undefined && u.start <= options.focus && options.focus < u.end;
+
+  // 1) 모양 맞추기
+  for (let guard = 0; guard < 50; guard++) {
+    let changed = false;
+    for (let x = 0; x < units.length && !changed; x++) {
+      const X = units[x];
+      if (size(X) < 2) continue;
+      // 다른 구절 Y 의 가사를 그대로 두세 번 이어 적은 구절이면 Y 한 번 분량씩 나눔 (나중에 ×N 으로 접힘)
+      const copyOf = units.find(Y => Y !== X && size(Y) < size(X) && size(X) % size(Y) === 0
+        && keyOf(X) === Array(size(X) / size(Y)).fill(keyOf(Y)).join('\n'));
+      if (copyOf) {
+        const n = size(X) / size(copyOf);
+        units.splice(x, 1, ...Array.from({ length: n }, (_, r) => ({
+          start: X.start + r * size(copyOf), end: X.start + (r + 1) * size(copyOf), type: copyOf.type, group: -1,
+        })));
+        summary.split++;
+        changed = true;
+        break;
+      }
+      // X 와 가사가 같은 구절들 (합친 모양). 줄 나눔은 무시하고 가사 전체로 비교
+      // (한 번은 두 줄, 다음엔 한 줄로 적은 같은 후렴도 같은 구절로 봄)
+      const text = flatOf(X);
+      const whole = units.flatMap((u, k) => (flatOf(u) === text ? [k] : []));
+      // 잇달아 나오는 두 개 이상의 구절을 이어 붙이면 X 와 가사가 같은 자리들 (나뉜 모양), 겹치지 않게 앞에서부터
+      const parts: [number, number][] = [];
+      for (let i = 0; i < units.length; i++) {
+        if (whole.includes(i)) continue;
+        let acc = '', j = i;
+        while (j < units.length && acc.length < text.length && !whole.includes(j)) {
+          const next = acc + flatOf(units[j]);
+          if (!text.startsWith(next)) break;
+          acc = next;
+          j++;
+        }
+        if (acc === text && j - i >= 2) { parts.push([i, j]); i = j - 1; }
+      }
+      if (!parts.length) continue;
+      // 방금 고친 자리가 걸린 쪽을 따르고, 아니면 더 많이 쓰인 모양 (같으면 나눈 모양)
+      const focusSplit = parts.some(([i, j]) => units.slice(i, j).some(covers));
+      const focusWhole = whole.some(k => covers(units[k]));
+      let splitWins = focusSplit || (!focusWhole && parts.length >= whole.length);
+      // 나눌 자리(가사 글자 수 기준)가 합친 모양의 줄 경계와 맞아야 나눌 수 있음 (한 줄 가운데서는 못 나눔)
+      const [pi, pj] = parts[0];
+      const pieceText = units.slice(pi, pj).map(flatOf);
+      const cutsOf = (u: Unit): number[] | null => {
+        const lineEndAt = new Map<number, number>(); // 앞에서부터 센 가사 글자 수 → 그 자리에서 끝나는 줄 다음 위치
+        let acc = 0;
+        for (let k = u.start; k < u.end; k++) { acc += lineKeys[k].length; lineEndAt.set(acc, k + 1); }
+        const cuts: number[] = [];
+        let pos = 0;
+        for (const t of pieceText.slice(0, -1)) {
+          pos += t.length;
+          const at = lineEndAt.get(pos);
+          if (at === undefined) return null;
+          cuts.push(at);
+        }
+        return cuts;
+      };
+      if (splitWins && whole.some(k => !cutsOf(units[k]))) splitWins = false;
+      if (splitWins) {
+        // 합친 모양을 첫 번째 나뉜 자리와 똑같이 나눔 (태그도 그 자리 것을 따름)
+        const types = units.slice(pi, pj).map(u => u.type);
+        const out: Unit[] = [];
+        units.forEach((u, k) => {
+          if (!whole.includes(k)) { out.push(u); return; }
+          const bounds = [u.start, ...cutsOf(u)!, u.end];
+          for (let r = 0; r + 1 < bounds.length; r++) {
+            if (bounds[r + 1] > bounds[r]) out.push({ start: bounds[r], end: bounds[r + 1], type: types[r], group: -1 });
+          }
+          summary.split++;
+        });
+        units = out;
+      } else {
+        // 나뉜 자리들을 하나로 합침 (태그는 합친 모양 중 처음 나온 구절 것)
+        const type = units[whole[0]].type;
+        const heads = new Map(parts.map(([i, j]) => [i, j]));
+        const out: Unit[] = [];
+        for (let k = 0; k < units.length; k++) {
+          const j = heads.get(k);
+          if (j === undefined) { out.push(units[k]); continue; }
+          out.push({ start: units[k].start, end: units[j - 1].end, type, group: -1 });
+          summary.merged++;
+          k = j - 1;
+        }
+        units = out;
+      }
+      changed = true;
+    }
+    if (!changed) break;
+  }
+
+  // 2) 묶기: 원래 같은 반복 구절이던 것 + 가사가 똑같은 것 (union-find)
+  const parent = units.map((_, k) => k);
+  const find = (k: number): number => (parent[k] === k ? k : (parent[k] = find(parent[k])));
+  const join = (a: number, b: number) => { parent[find(a)] = find(b); };
+  const byGroup = new Map<number, number>(), byKey = new Map<string, number>();
+  units.forEach((u, k) => {
+    if (u.group !== -1) {
+      const g = byGroup.get(u.group);
+      if (g === undefined) byGroup.set(u.group, k); else join(k, g);
+    }
+    const key = flatOf(u); // 줄 나눔은 무시하고 가사 전체로 비교
+    const same = byKey.get(key);
+    if (same === undefined) byKey.set(key, k);
+    else {
+      if (u.group === -1 || units[same].group !== u.group) summary.linked++;
+      join(k, same);
+    }
+  });
+
+  // 3) 태그 맞추기: 묶음마다 가장 많은 태그, 같으면 처음 나온 구절의 태그
+  const members = new Map<number, number[]>();
+  units.forEach((_, k) => {
+    const r = find(k);
+    const list = members.get(r);
+    if (list) list.push(k); else members.set(r, [k]);
+  });
+  const typeOf = new Map<number, SectionType>();
+  for (const [r, ks] of members) {
+    const count = new Map<SectionType, number>();
+    for (const k of ks) count.set(units[k].type, (count.get(units[k].type) || 0) + 1);
+    let best = units[ks[0]].type, bestN = count.get(best)!;
+    for (const [t, c] of count) if (c > bestN) { best = t; bestN = c; }
+    typeOf.set(r, best);
+    for (const k of ks) if (units[k].type !== best) summary.retyped++;
+  }
+
+  // 4) 구절 다시 만들기: 묶음 번호는 처음 나온 순서, 혼자인 구절은 -1. 곧바로 이어지는 같은 가사는 ×N
+  const ids = new Map<number, number>();
+  const sections: Section[] = [];
+  units.forEach((u, k) => {
+    const r = find(k);
+    const many = members.get(r)!.length > 1;
+    if (many && !ids.has(r)) ids.set(r, ids.size);
+    const group = many ? ids.get(r)! : -1;
+    const type = typeOf.get(r)!;
+    const prev = sections[sections.length - 1];
+    const prevUnit = prev ? (prev.end - prev.start) / prev.repeat : 0;
+    if (prev && group !== -1 && prev.group === group && prevUnit === size(u)
+      && lineKeys.slice(prev.start, prev.start + prevUnit).join('\n') === keyOf(u)) {
+      prev.end = u.end; prev.repeat++;
+      prev.lines = result.lines.slice(prev.start, prev.end);
+      return;
+    }
+    sections.push({ label: '', type, group, start: u.start, end: u.end, lines: result.lines.slice(u.start, u.end), repeat: 1 });
+  });
+
+  const next = finalizeEdit(result, sections);
+  // 바뀐 게 없으면 원래 결과를 그대로 (묶음 번호가 달라도 같은 묶음이면 같은 것으로 봄)
+  const shape = (r: SegmentResult) => {
+    const order = new Map<number, number>();
+    return JSON.stringify(r.sections.map(x => {
+      if (x.group !== -1 && !order.has(x.group)) order.set(x.group, order.size);
+      return [x.start, x.end, x.type, x.repeat, x.label, x.group === -1 ? -1 : order.get(x.group)];
+    }));
+  };
+  if (shape(next) === shape(result)) return { result, summary: { split: 0, merged: 0, retyped: 0, linked: 0 } };
+  return { result: next, summary };
+}
+
 /** [Verse 1] ... 형식 텍스트로 출력 (lyrics-structure 등 파서와 호환) */
 export function toTaggedText(result: SegmentResult): string {
   return result.sections.map(s => `[${s.label}]\n${s.lines.join('\n')}`).join('\n\n');
@@ -1112,12 +1347,22 @@ export function toTaggedText(result: SegmentResult): string {
 export function toDedupedText(result: SegmentResult, options?: Partial<DedupeOptions>): string {
   const o: DedupeOptions = { labels: true, markRepeats: false, ...options };
   const written = new Map<number, Set<string>>(); // 그룹 → 이미 적은 줄 (정규화)
+  const writtenWhole = new Map<number, Set<string>>(); // 그룹 → 이미 적은 구간 가사 전체 (줄 나눔 무시)
+  const flat = (ls: string[]) => ls.map(normalize).join('');
   const out: string[] = [];
   for (const s of result.sections) {
     const known = s.group !== -1 ? written.get(s.group) : undefined;
-    if (known && s.lines.every(l => known.has(normalize(l)))) {
+    const knownWhole = s.group !== -1 ? writtenWhole.get(s.group) : undefined;
+    const unitLines = s.repeat > 1 ? s.lines.slice(0, s.lines.length / s.repeat) : s.lines;
+    // 이미 적은 줄만으로 이뤄졌거나, 줄 나눔만 다르고 가사가 통째로 같으면 반복이므로 뺌
+    if ((known && s.lines.every(l => known.has(normalize(l)))) || knownWhole?.has(flat(unitLines))) {
       if (o.markRepeats) out.push(`[${s.label} 반복]`);
       continue;
+    }
+    if (s.group !== -1) {
+      const set = knownWhole ?? new Set<string>();
+      set.add(flat(unitLines));
+      writtenWhole.set(s.group, set);
     }
     const first = s.repeat > 1 ? s.lines.slice(0, s.lines.length / s.repeat) : s.lines;
     const firstSet = new Set(first.map(normalize));

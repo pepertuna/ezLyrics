@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   mergeWithNext,
+  reorganize,
   repeatsWithOtherType,
   retagSection,
   splitSection,
   toDedupedText,
   toKoreanTags,
   TYPE_NAMES,
+  type ReorganizeSummary,
   type SectionType,
   type SegmentResult,
 } from "../lib/lyricsSegmenter";
@@ -44,6 +46,17 @@ async function writeClipboard(text: string): Promise<void> {
   } finally {
     ta.remove();
   }
+}
+
+/** 재정렬 결과 안내 문구. 예) "구절 2곳을 나눴어요. 태그 1곳을 맞췄어요." */
+function reorganizeMessage(s: ReorganizeSummary): string {
+  const parts = [
+    s.split ? `구절 ${s.split}곳을 나눴어요.` : "",
+    s.merged ? `구절 ${s.merged}곳을 합쳤어요.` : "",
+    s.linked ? `가사가 같은 구절 ${s.linked}곳을 같은 구절로 묶었어요.` : "",
+    s.retyped ? `태그 ${s.retyped}곳을 맞췄어요.` : "",
+  ].filter(Boolean);
+  return parts.length ? parts.join(" ") : "같은 가사를 반복 구절로 다시 정리했어요.";
 }
 
 /** 누르면 text 를 클립보드에 넣고 잠깐 결과를 알려 주는 버튼 */
@@ -101,19 +114,53 @@ export function AnalysisCard({
 
   // 태그를 바꾼 구절(시작 줄). 가사가 같은 다른 구절은 그대로 두고, 함께 바꿀지 그 구절 아래에서 물어봄
   const [retagged, setRetagged] = useState<number | null>(null);
+  // 마지막으로 합치거나 나눈 자리(줄). 재정렬할 때 그 모양을 같은 가사의 다른 곳에도 따르게 함
+  const [shapedAt, setShapedAt] = useState<number | null>(null);
+  // 재정렬 결과 안내
+  const [reorgMsg, setReorgMsg] = useState("");
 
   // 바뀐 게 없으면(같은 결과가 돌아오면) 단계로 쌓지 않음
   const update = (next: SegmentResult) => {
     setRetagged(null);
+    setReorgMsg("");
     if (next !== result) setEdit({ base: analyzed, steps: [...steps, next] });
   };
   const undo = () => {
     setRetagged(null);
+    setShapedAt(null);
+    setReorgMsg("");
     setEdit({ base: analyzed, steps: steps.slice(0, -1) });
   };
   const reset = () => {
     setRetagged(null);
+    setShapedAt(null);
+    setReorgMsg("");
     setEdit({ base: analyzed, steps: [] });
+  };
+
+  // 합치기 · 나누기: 고친 자리를 기억해 두고 반영
+  const mergeUp = (index: number) => {
+    const next = mergeWithNext(result, index - 1);
+    update(next);
+    if (next !== result) setShapedAt(result.sections[index - 1].start);
+  };
+  const split = (index: number, at: number) => {
+    const next = splitSection(result, index, at);
+    update(next);
+    if (next !== result) setShapedAt(result.sections[index].start);
+  };
+
+  // 재정렬: 가사가 똑같은 구절을 같은 구절(같은 태그 · 번호)로 묶고, 합치거나 나눈 모양을 다른 곳에도 맞춤.
+  // 미리 계산해서 바뀔 게 없으면 버튼을 끔
+  const reorganized = useMemo(
+    () => reorganize(result, { focus: shapedAt ?? undefined }),
+    [result, shapedAt],
+  );
+  const canReorganize = reorganized.result !== result;
+  const applyReorganize = () => {
+    if (!canReorganize) return;
+    update(reorganized.result);
+    setReorgMsg(reorganizeMessage(reorganized.summary));
   };
 
   // 태그는 기본으로 그 구절만 바꿈 (가사가 같은 구절까지 몰래 바뀌지 않도록)
@@ -208,8 +255,23 @@ export function AnalysisCard({
             <span>
               태그를 누르거나 구절을 고른 뒤 숫자키 1~5로 태그를 바꿔요. 구절
               사이의 "위와 합치기"로 합치고, 줄 사이에 커서를 올려 나눠요.
+              "재정렬"은 가사가 똑같은 구절을 같은 태그·번호로 맞추고, 합치거나
+              나눈 모양을 같은 가사의 다른 곳에도 똑같이 맞춰요.
             </span>
             <span className="tagHintActions">
+              <button
+                type="button"
+                className="editorBtn"
+                onClick={applyReorganize}
+                disabled={!canReorganize}
+                title={
+                  canReorganize
+                    ? "가사가 똑같은 구절을 같은 구절로 묶고 모양을 맞춰요"
+                    : "맞출 구절이 없어요"
+                }
+              >
+                재정렬
+              </button>
               <button
                 type="button"
                 className="editorBtn"
@@ -229,11 +291,16 @@ export function AnalysisCard({
               </button>
             </span>
           </div>
+          {reorgMsg && (
+            <p className="reorgNote" role="status">
+              {reorgMsg} 마음에 들지 않으면 "되돌리기"를 눌러 주세요.
+            </p>
+          )}
           <SectionList
             sections={result.sections}
             onChangeType={changeType}
-            onMergeUp={(index) => update(mergeWithNext(result, index - 1))}
-            onSplit={(index, at) => update(splitSection(result, index, at))}
+            onMergeUp={mergeUp}
+            onSplit={split}
             afterSection={retagNote}
           />
         </details>

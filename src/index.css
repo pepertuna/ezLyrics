@@ -702,6 +702,15 @@ pre {
   font-size: 13px;
   color: var(--muted);
 }
+/* 재정렬한 뒤 무엇을 고쳤는지 */
+.reorgNote {
+  margin: -2px 0 8px;
+  padding: 8px 12px;
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
 .retagNoteActions {
   display: inline-flex;
   align-items: center;
