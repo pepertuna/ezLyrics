@@ -233,7 +233,11 @@ export default function App() {
   const [options, setOptions] = useState<SegmentOptions>(DEFAULTS);
   // 분석 카드가 열려 있을 때 설정을 바꾸면 결과도 바로 다시 계산됨
   const analysisResult = useMemo(
-    () => (analysis ? segment(analysis.text, options) : null),
+    // 벅스에서 불러온 곡이면 제목을 넘겨 후렴 고르기의 단서로 씀 (직접 입력한 가사는 제목이 없음)
+    () =>
+      analysis
+        ? segment(analysis.text, options, analysis.trackId === MANUAL_TRACK.trackId ? undefined : analysis.title)
+        : null,
     [analysis, options],
   );
 
