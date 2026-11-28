@@ -23,6 +23,29 @@ interface Props {
   onClose: () => void;
 }
 
+/**
+ * 클립보드에 글자를 넣음. navigator.clipboard 는 https(보안 연결)에서만 있으므로,
+ * http 로 열린 경우(인증서 발급 전의 사용자 도메인 등)에는 숨긴 textarea 를 골라 execCommand('copy') 로 대신함
+ */
+async function writeClipboard(text: string): Promise<void> {
+  if (window.isSecureContext && navigator.clipboard) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const ta = document.createElement("textarea");
+  ta.value = text;
+  ta.setAttribute("readonly", "");
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try {
+    if (!document.execCommand("copy")) throw new Error("copy failed");
+  } finally {
+    ta.remove();
+  }
+}
+
 /** 누르면 text 를 클립보드에 넣고 잠깐 결과를 알려 주는 버튼 */
 function CopyButton({ text, label }: { text: string; label: string }) {
   const [msg, setMsg] = useState("");
@@ -31,7 +54,7 @@ function CopyButton({ text, label }: { text: string; label: string }) {
 
   async function copy() {
     try {
-      await navigator.clipboard.writeText(text);
+      await writeClipboard(text);
       setMsg("복사했어요");
     } catch {
       setMsg("복사가 막혀 있어요. 텍스트를 직접 선택해 주세요");
