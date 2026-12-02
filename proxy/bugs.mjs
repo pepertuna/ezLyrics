@@ -49,8 +49,8 @@ export async function proxyBugs(pathAndQuery, method = 'GET') {
   const target = toBugsUrl(pathAndQuery);
   if (!target) return text(404, 'not found');
 
-  try {
-    const res = await fetch(target, {
+  const once = () =>
+    fetch(target, {
       headers: {
         'user-agent': 'Mozilla/5.0 (compatible; easyLyrics)',
         'accept-language': 'ko-KR,ko;q=0.9',
@@ -58,6 +58,14 @@ export async function proxyBugs(pathAndQuery, method = 'GET') {
       redirect: 'follow',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
+  try {
+    let res = await once();
+    // Cloudflare 와 벅스 사이 연결이 가끔 순간적으로 실패함(520~526: 보안 연결 실패 등). 한 번만 다시 시도.
+    // 벅스가 요청을 막은 경우(403 · 429)는 다시 시도하지 않음
+    if (res.status >= 520 && res.status <= 526) {
+      await new Promise(r => setTimeout(r, 300));
+      res = await once();
+    }
     const headers = new Headers({ 'content-type': res.headers.get('content-type') ?? 'text/html; charset=utf-8' });
     if (res.ok) headers.set('cache-control', CACHE_CONTROL);
     const retryAfter = res.headers.get('retry-after');

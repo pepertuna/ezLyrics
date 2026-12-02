@@ -887,6 +887,22 @@ pre {
 .textBtn:focus-visible {
   outline: 2px solid var(--accent);
 }
+/* 북마크바로 끌어다 놓는 "easyLyrics로 보내기" 버튼 */
+.bookmarkletHelp {
+  margin-top: 12px;
+  font-size: 0.92em;
+  color: var(--muted);
+}
+.bookmarklet {
+  display: inline-block;
+  padding: 2px 10px;
+  border: 1px dashed var(--accent);
+  border-radius: 999px;
+  color: var(--accent);
+  text-decoration: none;
+  cursor: grab;
+  white-space: nowrap;
+}
 /* 벅스가 검색을 막았을 때 안내 */
 .blockedHelp {
   max-width: 440px;

@@ -42,6 +42,36 @@ interface Analysis {
   text: string;
 }
 
+/**
+ * 북마크바에 끌어다 놓는 "easyLyrics로 보내기" 버튼.
+ * 벅스 곡 페이지(…/track/123)에서 누르면 이 앱을 ?track=123 으로 열어 가사를 바로 불러옴.
+ * (벅스 검색은 사람이 브라우저에서 직접 하고, 곡 페이지만 앱이 읽음)
+ * React 는 javascript: 주소를 href 로 넣지 못하게 막으므로 화면에 붙은 뒤 직접 넣음
+ */
+function SendToAppBookmarklet() {
+  const ref = useRef<HTMLAnchorElement>(null);
+  useEffect(() => {
+    const app = window.location.origin + window.location.pathname;
+    const code =
+      "(()=>{var m=location.href.match(/bugs\\.co\\.kr\\/track\\/(\\d+)/);" +
+      "if(!m){alert('벅스 곡 페이지에서 눌러 주세요.');return}" +
+      `window.open(${JSON.stringify(app)}+'?track='+m[1],'easyLyrics')})()`;
+    ref.current?.setAttribute("href", `javascript:${encodeURIComponent(code)}`);
+  }, []);
+  return (
+    <a
+      ref={ref}
+      className="bookmarklet"
+      onClick={(e) => {
+        e.preventDefault();
+        alert("이 버튼을 북마크바로 끌어다 놓은 뒤, 벅스 곡 페이지에서 눌러 주세요.");
+      }}
+    >
+      easyLyrics로 보내기
+    </a>
+  );
+}
+
 // 화면 구성: 검색 → (곡 클릭) 가사 편집 카드 → (구절 분석) 분석 카드.
 // SSM 히트맵은 아직 lyrics-analyzer.html 에만 있음.
 export default function App() {
@@ -69,9 +99,12 @@ export default function App() {
   >("other");
   /** 실패했을 때의 실제 오류 메시지 (다른 PC 에서 문제가 생겼을 때 원인을 알 수 있게 화면에 작게 보여 줌) */
   const [errorDetail, setErrorDetail] = useState("");
+  /** 벅스가 요청을 막았는지(403·429), 아니면 연결 실패 등 다른 이유인지 (안내 문구만 다름) */
+  const [isBlockedStatus, setIsBlockedStatus] = useState(false);
 
   function fail(kind: typeof searchError, err: unknown) {
     setSearchError(kind);
+    setIsBlockedStatus(isBugsBlocked(err));
     setErrorDetail(err instanceof Error ? err.message : String(err ?? ""));
     setSearchStatus("error");
   }
@@ -144,7 +177,8 @@ export default function App() {
         return openBugsPicker(q);
       }
       setTracks([]);
-      fail(isBugsBlocked(err) ? "blocked" : "other", err);
+      // 막힘(403·429)이든 연결 실패(52x)든, 곡 페이지는 대개 열리므로 벅스에서 직접 찾아 넘기는 방법을 안내
+      fail("blocked", err);
     }
   }
 
@@ -163,6 +197,19 @@ export default function App() {
       disposed = true;
       unlisten?.();
     };
+  }, []);
+
+  // 주소에 곡 id 가 붙어 열리면(…/?track=123, 벅스 곡 페이지의 "easyLyrics로 보내기" 북마크) 그 곡을 바로 불러옴.
+  // 벅스가 프로그램의 검색 요청을 막아도 곡 페이지는 열리므로, 사람이 벅스에서 찾은 곡을 이렇게 넘겨받음
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const ref = params.get("track");
+    const trackId = ref && (/^\d{1,12}$/.test(ref) ? ref : parseBugsTrackRef(ref));
+    if (!trackId) return;
+    params.delete("track");
+    const rest = params.toString();
+    window.history.replaceState(null, "", window.location.pathname + (rest ? `?${rest}` : "") + window.location.hash);
+    void showTrackRef.current(trackId);
   }, []);
 
   // 검색 결과 상자를 닫고 처음 화면으로 (진행 중인 검색도 취소)
@@ -359,7 +406,9 @@ export default function App() {
               <p>
                 {searchError === "window"
                   ? "앱 안에서 벅스 창을 열지 못했어요."
-                  : "벅스가 지금 이 앱의 검색 요청을 받아 주지 않아요."}
+                  : isBlockedStatus
+                    ? "벅스가 지금 이 앱의 검색 요청을 받아 주지 않아요."
+                    : "벅스 검색 결과를 지금 가져오지 못했어요."}
               </p>
               <ol>
                 <li>
@@ -377,6 +426,12 @@ export default function App() {
                   검색창에 붙여 넣은 뒤 검색하면 가사를 바로 불러와요.
                 </li>
               </ol>
+              {!IN_TAURI && (
+                <p className="bookmarkletHelp">
+                  더 간단하게: <SendToAppBookmarklet /> 버튼을 북마크바로 끌어다 놓고,
+                  벅스 곡 페이지에서 그 북마크를 누르면 이 화면에서 가사가 바로 열려요.
+                </p>
+              )}
             </div>
           )}
           {searchStatus === "error" && searchError === "track" && (
