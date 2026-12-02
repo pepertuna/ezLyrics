@@ -161,7 +161,13 @@ export function parseBugsTrackPage(html: string, trackId: string): BugsTrackWith
 }
 
 async function fetchTrackPage(trackId: string, signal?: AbortSignal): Promise<string> {
-  const res = await bugsFetch(`/track/${encodeURIComponent(trackId)}`, signal);
+  const path = `/track/${encodeURIComponent(trackId)}`;
+  let res = await bugsFetch(path, signal);
+  // 프록시와 벅스 사이 연결이 순간적으로 실패한 경우(5xx) 한 번 더 시도. 막힘(403·429)은 그대로 둠
+  if (res.status >= 500) {
+    await new Promise(r => setTimeout(r, 800));
+    res = await bugsFetch(path, signal);
+  }
   if (!res.ok) throw new BugsHttpError(`벅스 곡 페이지 요청 실패 (HTTP ${res.status})`, res.status);
   return res.text();
 }

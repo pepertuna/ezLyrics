@@ -58,13 +58,20 @@ export async function proxyBugs(pathAndQuery, method = 'GET') {
       redirect: 'follow',
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
+  // 벅스 서버와의 보안 연결이 자주 순간적으로 실패함(Cloudflare 가 520~526 으로 돌려줌. 직접 접속해도 가끔 끊김).
+  // 같은 요청을 조금 쉬었다가 몇 번 더 시도. 벅스가 요청을 막은 경우(403 · 429)는 다시 시도하지 않음
+  const flaky = status => status >= 520 && status <= 526;
+  const waits = [250, 600, 1200];
   try {
-    let res = await once();
-    // Cloudflare 와 벅스 사이 연결이 가끔 순간적으로 실패함(520~526: 보안 연결 실패 등). 한 번만 다시 시도.
-    // 벅스가 요청을 막은 경우(403 · 429)는 다시 시도하지 않음
-    if (res.status >= 520 && res.status <= 526) {
-      await new Promise(r => setTimeout(r, 300));
-      res = await once();
+    let res;
+    for (let attempt = 0; ; attempt++) {
+      try {
+        res = await once();
+        if (!flaky(res.status) || attempt >= waits.length) break;
+      } catch (e) {
+        if (e?.name === 'TimeoutError' || attempt >= waits.length) throw e;
+      }
+      await new Promise(r => setTimeout(r, waits[attempt]));
     }
     const headers = new Headers({ 'content-type': res.headers.get('content-type') ?? 'text/html; charset=utf-8' });
     if (res.ok) headers.set('cache-control', CACHE_CONTROL);
