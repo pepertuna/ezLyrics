@@ -608,8 +608,10 @@ function mergeCompanions(sections: RawSection[], lines: Line[]): RawSection[] | 
       && (unitLen(other) >= 3 || unitLen(x) >= 2 * unitLen(other));
     // 앞쪽 조각이 그 자리에서 곧바로 되풀이된 두 줄 이상(“걷고 있네 …” 두 줄 ×2)이고 뒤가 세 줄 이상이면 역시 따로 선 구절
     const ownHead = (x: RawSection, other: RawSection) => x.repeat > 1 && unitLen(x) >= 2 && unitLen(other) >= 3;
+    // 양쪽 다 그 자리에서 곧바로 되풀이된 두 줄 이상(A ×2 · B ×2)이면 각각 따로 선 구절
+    const bothOwn = (x: RawSection, y: RawSection) => x.repeat > 1 && y.repeat > 1 && unitLen(x) >= 2 && unitLen(y) >= 2;
     const standalone = pairs.some(k => own(sections[k], sections[k + 1]) || own(sections[k + 1], sections[k])
-      || ownHead(sections[k], sections[k + 1]));
+      || ownHead(sections[k], sections[k + 1]) || bothOwn(sections[k], sections[k + 1]));
     if (standalone) continue;
     // 한쪽이 반복 없는 다른 연과 같은 멜로디(같은 길이·줄마다 음절 수)면 따로 선 절이다.
     // 예) 1절(반복 없음) · [2절 · 후렴] · … · [2절 · 후렴] — 2절이 1절과 같은 멜로디면 후렴과 합치지 않음
@@ -1375,7 +1377,8 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
     // 마지막 후렴 뒤에 나오면 곡을 마무리하는 Outro
     if (k > firstC && nearChorus(s) >= 0.9) return k > lastC ? 'outro' : 'refrain';
     // 곡을 여는 구절이 거의 그대로 후렴 줄이면(후렴 뒷부분으로 시작) 절이 아니라 후렴의 일부
-    if (k === 0 && k < firstC && nearChorus(s) >= 0.9) return 'refrain';
+    // 첫 후렴 전 두 절 사이에 후렴 줄 하나만 따로 떨어져 있어도(“교회여 일어나라 …” 한 줄) 후렴의 일부
+    if ((k === 0 || size === 1) && k < firstC && nearChorus(s) >= 0.9) return 'refrain';
     // 후렴과 같은 멜로디이고 첫 줄도 닮은(“이 하루도 정직하게 …” / “이 하루도 평화롭게 …”) 반복 없는 구절은
     // 가사만 바꿔 부른 후렴 (첫 후렴만 다른 가사로 부르는 곡)
     const chorusHead = sections[chorusIdx[0]].start;
@@ -1429,7 +1432,7 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
     // 가사만 바꾼 둘째 절 (후렴 · 절 · 프리코러스 · 후렴 · 절' · 프리코러스 · 브릿지 …의 절'이 브릿지로 떨어지던 것).
     // 절로 여는 곡의 같은 자리는 셋째 절이 아니라 브릿지인 경우가 많아 제외
     const next = sections[k + 1];
-    const sameSlot = k > 0 && !!next && next.group !== -1 && next.group !== chorusId && sections[k - 1].group !== -1
+    const sameSlot = k > 0 && !!next && next.group !== -1 && sections[k - 1].group !== -1
       && sections.some((t, j) => j > 0 && j < k && detailed[j] === 'verse' && t.group === -1 && unitLen(t) === size
         && sections[j - 1].group === sections[k - 1].group && sections[j + 1]?.group === next.group);
     if (firstC === 0 && chorusBlocksBefore(k) === 2 && sameSlot) return 'verse';
