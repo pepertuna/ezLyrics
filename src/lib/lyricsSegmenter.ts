@@ -225,6 +225,11 @@ function parseLines(text: string, title = ''): Line[] {
     let t = raw[ri].trim();
     if (!t) { blanks++; continue; }
     if (TAG_RE.test(t)) { tagged = true; hint = tagHint(t); continue; }
+    // 줄 앞의 별표("*…", "**…")는 후렴을 표시하는 관례 → 그 줄에서 새 연(후렴)이 시작. 줄 끝의 닫는 별표는 떼어 냄
+    const star = /^\*+\s*(?=\S)/.exec(t);
+    if (star && !/^\*+$/.test(t)) { t = t.slice(star[0].length); tagged = true; hint = 'chorus'; }
+    t = t.replace(/\s*\*+$/, '').trim();
+    if (!t) continue;
     // 절 번호: "1." 만 있는 줄은 라벨 줄처럼, "1.목마른 사슴이" 처럼 줄 앞에 붙은 번호는 떼고 연의 시작으로 봄.
     // 첫 줄의 "03. 오늘 이 하루도" 처럼 번호 붙은 머리줄 뒤에 빈 줄이 두 줄 이상 오면 앨범 트랙 제목이므로 버림
     const num = /^(\d{1,2})[.)]\s*(.*)$/.exec(t);
@@ -1400,6 +1405,12 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
   if (types.length > 1 && types[types.length - 1] === 'pre-chorus') types[types.length - 1] = 'outro';
   // 마지막 후렴 바로 뒤에 두 줄 이하로 붙어 곡을 끝내는 절 조각(절 끝 후크를 한 번 더 부르기 등)도 Outro
   if (last > 0 && (types[last] === 'verse' || types[last] === 'bridge') && unitLen(sections[last]) <= 2 && sections[last - 1].group === chorusId) types[last] = 'outro';
+  // 후렴 바로 뒤에서 후렴과 같은 첫 줄로 다시 시작하는 같은 길이의 Bridge는 가사만 바꾼 후렴 뒷부분
+  const cFirst = sections[firstC], cLen = unitLen(cFirst);
+  sections.forEach((s, k) => {
+    if (types[k] === 'bridge' && k > 0 && sections[k - 1].group === chorusId && unitLen(s) === cLen && cLen >= 3
+      && lines[s.start].norm === lines[cFirst.start].norm) types[k] = 'chorus';
+  });
   return finishLabels(sections, types, lines);
 }
 
