@@ -1212,7 +1212,9 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
     const chorusAt = chorus2 ? 1 : titled.length === 1 && titled[0] === last && last > 0
       && sections[last].end - sections[last].start >= 3 && lines[sections[last].start].norm.includes(title) ? last
       : last > 0 && anaphoric(sections[last]) && !sections.slice(0, last).some(anaphoric) ? last : -1;
-    return finishLabels(sections, sections.map((_, k) => (k === chorusAt ? 'chorus' : 'verse')), lines);
+    // 맨 끝의 한 줄짜리 연(“영원히-” 같은 맺음말)은 아웃트로
+    const tail = last >= 2 && sections[last].end - sections[last].start === 1 && chorusAt !== last ? last : -1;
+    return finishLabels(sections, sections.map((_, k) => (k === chorusAt ? 'chorus' : k === tail ? 'outro' : 'verse')), lines);
   }
   const chorusId = groups[0].id; // 가장 많은 줄을 차지하는 반복 그룹
   const chorusIdx = sections.map((s, k) => (s.group === chorusId ? k : -1)).filter(k => k >= 0);
@@ -1397,7 +1399,7 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
   // 곡 맨 끝 구절은 뒤에 후렴이 없으므로 Pre-Chorus 일 수 없음 → Outro
   if (types.length > 1 && types[types.length - 1] === 'pre-chorus') types[types.length - 1] = 'outro';
   // 마지막 후렴 바로 뒤에 두 줄 이하로 붙어 곡을 끝내는 절 조각(절 끝 후크를 한 번 더 부르기 등)도 Outro
-  if (last > 0 && types[last] === 'verse' && unitLen(sections[last]) <= 2 && sections[last - 1].group === chorusId) types[last] = 'outro';
+  if (last > 0 && (types[last] === 'verse' || types[last] === 'bridge') && unitLen(sections[last]) <= 2 && sections[last - 1].group === chorusId) types[last] = 'outro';
   return finishLabels(sections, types, lines);
 }
 
