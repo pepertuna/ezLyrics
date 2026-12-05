@@ -1114,6 +1114,15 @@ function regroup(sections: RawSection[], lines: Line[], title: string): Group[] 
     && groups[1].occ.length >= groups[0].occ.length - 1 && groups[1].score >= groups[0].score) {
     [groups[0], groups[1]] = [groups[1], groups[0]];
   }
+  // 1등이 두 줄 이하의 짧은 후크("예수의 보혈 / 그것뿐일세")라 여러 자리에 끼어 있을 뿐이고, 4줄 이상인 구절이 두 자리 넘게
+  // 나오며 줄은 같거나 더 많이 차지하고, 그 구절이 후크의 끝줄로 끝나면(후크 = 후렴 끝 한 마디를 절 끝에도 붙여 부른 것)
+  // 그 긴 구절이 후렴. (끝줄을 공유하지 않으면 두 줄 후렴 + 같은 가사로 되풀이하는 4줄 절일 수 있어 그대로 둠)
+  if (groups.length > 1 && groups[0].len <= 2) {
+    const hookEnd = lines[groups[0].occ[0].end - 1].norm;
+    const k = groups.findIndex((g, i) => i > 0 && g.len >= 4 && g.occ.length >= 2 && g.score >= groups[0].score
+      && hookEnd.length >= 3 && lines[g.occ[0].end - 1].norm.endsWith(hookEnd));
+    if (k > 0) groups.unshift(...groups.splice(k, 1));
+  }
   // 1등이 한 번도 그 자리에서 되풀이되지 않는데, 자리가 하나 적을 뿐 그 자리에서 거듭 불리며 줄을 두 배 넘게 차지하는
   // 후보가 있으면 그쪽이 후렴. 예) [절 A · 절 B] 를 세 번 부르는 사이 "주의 나라 주의 뜻이 …" 가 ×2, ×5 로 불림.
   // 처음 나올 때부터 두 번 불리고(첫 후렴 ×2) 1등이 두 번째로 나오기 전에 등장하면 줄 수가 같기만 해도 후렴으로 봄
@@ -1155,7 +1164,14 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
     };
     const chorus2 = sections.length === 2 && sections.every(s => s.repeat === 1 && s.end - s.start >= 4)
       && hooked(sections[1]) && !hooked(sections[0]);
-    return finishLabels(sections, sections.map((_, k) => (chorus2 && k === 1 ? 'chorus' : 'verse')), lines);
+    // 연이 여럿인데 곡 제목(세 글자 이상)이 마지막 연에만, 그것도 그 연의 첫 줄에 들어 있으면 그 연이 후렴
+    // (후렴은 제목으로 여는 경우가 많음. 끝줄에만 제목이 있으면 곡을 맺는 한 마디일 수 있어 제외)
+    const titled = title.length >= 3
+      ? sections.flatMap((s, k) => (lines.slice(s.start, s.end).some(l => l.norm.includes(title)) ? [k] : [])) : [];
+    const last = sections.length - 1;
+    const chorusAt = chorus2 ? 1 : titled.length === 1 && titled[0] === last && last > 0
+      && sections[last].end - sections[last].start >= 3 && lines[sections[last].start].norm.includes(title) ? last : -1;
+    return finishLabels(sections, sections.map((_, k) => (k === chorusAt ? 'chorus' : 'verse')), lines);
   }
   const chorusId = groups[0].id; // 가장 많은 줄을 차지하는 반복 그룹
   const chorusIdx = sections.map((s, k) => (s.group === chorusId ? k : -1)).filter(k => k >= 0);
@@ -1210,10 +1226,13 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
       // 후렴과 첫 줄이 닮았으면(“주님 여기 계시기에 …” / “주님 여기 계시기에 …”) 같은 후렴의 앞 연
       const chorusFirst = sections[chorusIdx[0]].start;
       const parallel = ssm[first.start][chorusFirst] >= softThreshold(DEFAULTS);
+      // 후렴의 끝줄("… 그것뿐일세")로 끝나는 짧은 구절은 후렴으로 넘어가는 다리가 아니라 절 끝에 붙인 후렴의 메아리 → 절
+      const chorusEnd = lines[sections[chorusIdx[0]].end - 1].norm;
+      const echoesChorusEnd = g.len <= 2 && chorusEnd.length >= 3 && lines[first.end - 1].norm === chorusEnd;
       // (후렴으로 곡을 여는 곡에서 늘 후렴 사이에 끼는 구절은 꼬리가 아니라 절: 후렴 · X · 후렴 ×2 · X · 후렴)
       groupType[g.id] = afterVerse && (chorusMelody(first.start, len) || parallel) ? 'refrain'
         : firstIdx > firstC && after === total && (before < total || firstC > 0) && len < groups[0].len ? 'post-chorus'
-        : afterVerse && !likeVerse && !loopsBack(g.id) && firstIdx > 0 ? 'pre-chorus' : 'verse'; // 곡을 여는 구절은 프리코러스가 아님
+        : afterVerse && !likeVerse && !loopsBack(g.id) && firstIdx > 0 && !echoesChorusEnd ? 'pre-chorus' : 'verse'; // 곡을 여는 구절은 프리코러스가 아님
     } else if (firstIdx < firstC) {
       groupType[g.id] = 'verse'; // 첫 후렴보다 먼저 나와 되풀이되는 구절 = 같은 가사로 다시 부르는 절
     } else if (after * 2 >= total) groupType[g.id] = 'post-chorus';
@@ -1333,6 +1352,8 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
   const types = detailed.map(t => COARSE_TYPE[t]);
   // 곡 맨 끝 구절은 뒤에 후렴이 없으므로 Pre-Chorus 일 수 없음 → Outro
   if (types.length > 1 && types[types.length - 1] === 'pre-chorus') types[types.length - 1] = 'outro';
+  // 마지막 후렴 바로 뒤에 두 줄 이하로 붙어 곡을 끝내는 절 조각(절 끝 후크를 한 번 더 부르기 등)도 Outro
+  if (last > 0 && types[last] === 'verse' && unitLen(sections[last]) <= 2 && sections[last - 1].group === chorusId) types[last] = 'outro';
   return finishLabels(sections, types, lines);
 }
 
