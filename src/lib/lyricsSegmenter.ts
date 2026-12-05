@@ -1187,6 +1187,15 @@ function regroup(sections: RawSection[], lines: Line[], title: string): Group[] 
       if (k > 0) groups.unshift(...groups.splice(k, 1));
     }
   }
+  // 1위 그룹(A)이 나올 때마다 빈 줄 없이 곧바로 2위 그룹(B)이 이어지고, B가 A만큼 길면(줄 수 차이 1 이하)
+  // A는 후렴으로 올라가는 Pre-Chorus, B가 후렴 ([Pre-Chorus 5줄 → Chorus 4줄] 이 늘 붙어 나오는 곡)
+  if (groups.length >= 2) {
+    const [a, b] = groups;
+    const follows = a.occ.length >= 2 && a.occ.length === b.occ.length && a.occ.every(s => s.repeat === 1)
+      && a.occ.every(s => b.occ.some(t => t.start === s.end && t.repeat === 1 && lines[t.start].breakBefore))
+      && b.len >= 3 && a.len - b.len <= 1 && a.len > b.len;
+    if (follows) groups.unshift(...groups.splice(1, 1));
+  }
   groups.forEach((g, id) => { g.id = id; g.occ.forEach(s => (s.group = id)); });
   return groups;
 }
