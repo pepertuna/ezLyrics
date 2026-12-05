@@ -752,6 +752,17 @@ function splitStanzas(sections: RawSection[], lines: Line[]): RawSection[] {
       continue;
     }
     const period = s.group === -1 ? (size >= 8 ? periodOf(s, size) : 0) : groupPeriod.get(s.group) ?? 0;
+    if (!period && s.group === -1 && size >= 7) {
+      // 주기가 없는 반복 없는 긴 덩어리라도, 앞부분이 앞에서 되풀이된 절(반복 그룹)과 같은 멜로디면 그 길이에서 한 번 자름.
+      // 예) 절 · 후렴을 세 번 부른 뒤 같은 멜로디의 새 4절 가사에 브릿지가 빈 줄 없이 이어짐 → 4절 | 브릿지
+      const ref = sections.find(t => t.group !== -1 && t.end <= s.start && t.repeat === 1 && t.end - t.start >= 4
+        && t.end - t.start <= size - 3 && sameMelody(lines, t.start, s.start, t.end - t.start));
+      if (ref) {
+        const cut = s.start + ref.end - ref.start;
+        out.push({ ...s, end: cut }, { ...s, start: cut });
+        continue;
+      }
+    }
     if (!period) { out.push(s); continue; }
     let st = s.start, k = 0;
     while (s.end - st - period >= 2) { // 한 줄만 남으면 끝 조각에 붙여 둠
@@ -1230,7 +1241,10 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
       const chorusEnd = lines[sections[chorusIdx[0]].end - 1].norm;
       const echoesChorusEnd = g.len <= 2 && chorusEnd.length >= 3 && lines[first.end - 1].norm === chorusEnd;
       // (후렴으로 곡을 여는 곡에서 늘 후렴 사이에 끼는 구절은 꼬리가 아니라 절: 후렴 · X · 후렴 ×2 · X · 후렴)
-      groupType[g.id] = afterVerse && (chorusMelody(first.start, len) || parallel) ? 'refrain'
+      // 두 줄 이하이고 세 번 넘게 나오며 첫 등장 말고는 늘 후렴 바로 뒤에 오는(후렴 · X · 후렴 · X · 후렴) 구절은, 늘 후렴 바로 앞에 붙어도
+      // 절에서 후렴으로 넘어가는 다리가 아니라 빈 줄로 떼어 적은 후렴의 앞부분
+      const chorusHeadPart = g.len <= 2 && g.len < groups[0].len && total >= 3 && after === total - 1 && before === total;
+      groupType[g.id] = chorusHeadPart || afterVerse && (chorusMelody(first.start, len) || parallel) ? 'refrain'
         : firstIdx > firstC && after === total && (before < total || firstC > 0) && len < groups[0].len ? 'post-chorus'
         : afterVerse && !likeVerse && !loopsBack(g.id) && firstIdx > 0 && !echoesChorusEnd ? 'pre-chorus' : 'verse'; // 곡을 여는 구절은 프리코러스가 아님
     } else if (firstIdx < firstC) {
