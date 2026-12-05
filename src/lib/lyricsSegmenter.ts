@@ -1437,11 +1437,19 @@ function finishLabels(sections: RawSection[], types: SectionType[], lines: Line[
   types = sections.map((s, k) => lines[s.start]?.hint ?? ((s.group !== -1 && groupHint.get(s.group)) || types[k]));
 
   // 곡 끝의 Outro 가 여러 조각으로 나뉘었으면(후렴 끝줄 태그 + 메아리 한 줄 등) 하나로 합침
-  const items: { s: RawSection; type: SectionType }[] = [];
+  // 같은 첫 줄로 시작하는 3줄 이하 후렴 조각 둘이 붙어 있으면(끝줄만 바꿔 두 번 부르는 후렴)
+  // 한 후렴으로 합침. 왼쪽부터 둘씩 짝지음
+  const items: { s: RawSection; type: SectionType; paired?: boolean }[] = [];
+  const short = (x: RawSection) => x.repeat === 1 && x.end - x.start <= 3;
   sections.forEach((s, k) => {
     const prev = items[items.length - 1];
     if (prev && prev.type === 'outro' && types[k] === 'outro') prev.s = { ...prev.s, end: s.end, group: -1, repeat: 1 };
-    else items.push({ s, type: types[k] });
+    else if (prev && !prev.paired && prev.type === 'chorus' && types[k] === 'chorus' && prev.s.end === s.start
+      && short(prev.s) && short(s) && lines[prev.s.start].norm === lines[s.start].norm
+      && lines[prev.s.end - 1].norm !== lines[s.end - 1].norm) {
+      prev.s = { ...prev.s, end: s.end };
+      prev.paired = true;
+    } else items.push({ s, type: types[k] });
   });
   const labels = makeLabels(items.map(it => ({ type: it.type, group: it.s.group })));
   return items.map((it, k) => ({ ...it.s, type: it.type, label: labels[k] }));
