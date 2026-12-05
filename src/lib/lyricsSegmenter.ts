@@ -467,9 +467,12 @@ function absorbOrphans(sections: RawSection[], lines: Line[]): RawSection[] {
     const s = sections[i];
     const prev = out[out.length - 1];
     const next = sections[i + 1];
-    const isOrphan = s.group === -1 && s.end - s.start === 1 && i > 0 && i < sections.length - 1;
+    // 곡 첫 줄도, 바로 뒤 그룹의 다른 등장 역시 한 줄짜리 자투리 뒤에 오면(절 첫 줄만 매번 바뀌는 곡) 그 그룹의 첫 줄로 붙임
+    const openerLike = i === 0 && !!next && next.group !== -1 && sections.some((t, j) => j > 1 && t.group === next.group
+      && sections[j - 1].group === -1 && sections[j - 1].end - sections[j - 1].start === 1);
+    const isOrphan = s.group === -1 && s.end - s.start === 1 && (i > 0 || openerLike) && i < sections.length - 1;
     if (!isOrphan) { out.push({ ...s }); continue; }
-    const toPrev = prev.group !== -1 && !lines[s.start].breakBefore;
+    const toPrev = !!prev && prev.group !== -1 && !lines[s.start].breakBefore;
     const toNext = next.group !== -1 && !lines[next.start].breakBefore;
     // 여러 줄짜리 같은 구절이 두 번 이어 나오는 사이에 낀 줄은 앞 등장의 끝줄이 바뀐 것으로 봄
     // (구절을 알아보게 하는 첫 줄보다 끝줄을 바꿔 부르는 경우가 흔함).
@@ -585,6 +588,11 @@ function mergeCompanions(sections: RawSection[], lines: Line[]): RawSection[] | 
     // 예) [B][절 …][A][B] … [A][B] — 첫머리 B 는 따로 두고 나머지 A·B 를 한 후렴으로 합침
     if (fwd && !bwd && occ.get(gb)!.length >= 3
       && occ.get(gb)!.every(k => k === 0 || sections[k - 1]?.group === ga)) bwd = true;
+    // 브릿지가 후렴 뒷부분(B)을 한 번 빌려 쓰는 경우: A 뒤엔 늘 B 이고 A·B 짝이 세 번 이상인데, B 가 딱 한 번
+    // 처음 보는 줄들 바로 뒤에 혼자 나오면(A·B 모두 두 줄 이상) 그 B 는 브릿지 속 인용으로 보고 나머지 A·B 를 한 후렴으로 합침
+    const strayB = fwd && !bwd ? occ.get(gb)!.filter(k => sections[k - 1]?.group !== ga) : [];
+    const borrowed = strayB.length === 1 && pairs.length >= 3 && !singleA && !singleB && strayB[0] > 0 && sections[strayB[0] - 1].group === -1;
+    if (borrowed) bwd = true;
     if (mutualOnly ? !(fwd && bwd) : !((fwd || bwd) && (singleA || singleB))) continue;
     // 한 줄짜리 조각이 제 자신과 잇달아 나오면(후렴 안의 "주는 나의 힘이요" ×3 같은 훅) 다른 구절의 끝·첫 줄이 아니라
     // 후렴의 일부이므로, 한쪽 방향만 성립하는 짝으로 여러 줄짜리 구절(앞 절 등)에 붙이지 않음
@@ -628,6 +636,8 @@ function mergeCompanions(sections: RawSection[], lines: Line[]): RawSection[] | 
     const heads = new Set([...pairs, ...variants]);
     const out: RawSection[] = [];
     for (let k = 0; k < sections.length; k++) {
+      // 브릿지 속 인용으로 본 B 는 앞의 처음 보는 줄들과 한 구절로 합침
+      if (borrowed && k === strayB[0] && sections[k].repeat === 1) { out[out.length - 1].end = sections[k].end; continue; }
       if (!heads.has(k)) { out.push({ ...sections[k] }); continue; }
       const a = sections[k], b = sections[k + 1];
       const aStart = a.end - unitLen(a), bEnd = b.start + unitLen(b);
