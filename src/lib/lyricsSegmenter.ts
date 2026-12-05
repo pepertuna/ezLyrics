@@ -1316,10 +1316,12 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
       // (후렴으로 곡을 여는 곡에서 늘 후렴 사이에 끼는 구절은 꼬리가 아니라 절: 후렴 · X · 후렴 ×2 · X · 후렴)
       // 두 줄 이하이고 세 번 넘게 나오며 첫 등장 말고는 늘 후렴 바로 뒤에 오는(후렴 · X · 후렴 · X · 후렴) 구절은, 늘 후렴 바로 앞에 붙어도
       // 절에서 후렴으로 넘어가는 다리가 아니라 빈 줄로 떼어 적은 후렴의 앞부분
+      // 곡 맨 앞에 빈 줄로 떨어진 반복 없는 한 줄("우리 함께 고백합시다")은 인트로 — 그 뒤 구절도 곡을 여는 구절로 봄
+      const introLen = sections[0].group === -1 && sections[0].end - sections[0].start === 1 && lines[sections[0].end]?.breakBefore ? 1 : 0;
       const chorusHeadPart = g.len <= 2 && g.len < groups[0].len && total >= 3 && after === total - 1 && before === total;
       groupType[g.id] = chorusHeadPart || afterVerse && (chorusMelody(first.start, len) || parallel) ? 'refrain'
         : firstIdx > firstC && after === total && (before < total || firstC > 0) && len <= groups[0].len ? 'post-chorus'
-        : afterVerse && !likeVerse && !loopsBack(g.id) && firstIdx > 0 && !echoesChorusEnd ? 'pre-chorus' : 'verse'; // 곡을 여는 구절은 프리코러스가 아님
+        : afterVerse && !likeVerse && !loopsBack(g.id) && firstIdx > introLen && !echoesChorusEnd ? 'pre-chorus' : 'verse'; // 곡을 여는 구절은 프리코러스가 아님
     } else if (firstIdx < firstC) {
       groupType[g.id] = 'verse'; // 첫 후렴보다 먼저 나와 되풀이되는 구절 = 같은 가사로 다시 부르는 절
     } else if (after * 2 >= total) groupType[g.id] = 'post-chorus';
@@ -1423,6 +1425,14 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
     // (후렴 바로 뒤 · 바로 앞에 끼어 있을 때만. 후렴으로 곡을 여는 곡이면 절일 수 있어 제외)
     if (firstC > 0 && k > firstC && k < lastC && s.repeat > 1 && !verseLike(k)
       && sections[k - 1].group === chorusId && sections[k + 1]?.group === chorusId) return chorusMelody(s.start, size) ? 'refrain' : 'bridge';
+    // 후렴으로 여는 곡에서 앞의 절과 같은 자리(같은 그룹 뒤, 후렴이 아닌 같은 반복 그룹 앞)에 같은 길이로 끼는 구절은
+    // 가사만 바꾼 둘째 절 (후렴 · 절 · 프리코러스 · 후렴 · 절' · 프리코러스 · 브릿지 …의 절'이 브릿지로 떨어지던 것).
+    // 절로 여는 곡의 같은 자리는 셋째 절이 아니라 브릿지인 경우가 많아 제외
+    const next = sections[k + 1];
+    const sameSlot = k > 0 && !!next && next.group !== -1 && next.group !== chorusId && sections[k - 1].group !== -1
+      && sections.some((t, j) => j > 0 && j < k && detailed[j] === 'verse' && t.group === -1 && unitLen(t) === size
+        && sections[j - 1].group === sections[k - 1].group && sections[j + 1]?.group === next.group);
+    if (firstC === 0 && chorusBlocksBefore(k) === 2 && sameSlot) return 'verse';
     // 후렴이 두 번 나온 뒤의 반복 없는 구절 = 브릿지. 단, 앞 절과 같은 멜로디면 3절·4절,
     // 후렴과 같은 멜로디면 가사만 바꾼 후렴, 후렴 사이사이 새 구절이 여러 번 나오는 곡(찬송가)이면 절
     if (afterTwo && !verseLike(k)) {
