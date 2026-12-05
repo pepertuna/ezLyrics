@@ -1214,9 +1214,19 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
       const most = Math.max(...heads.map(h => heads.filter(x => x === h).length));
       return most * 4 >= heads.length * 3;
     };
+    const parallel = (a: RawSection, b: RawSection): boolean => {
+      const len = a.end - a.start;
+      return len >= 3 && b.end - b.start === len && sameVerse(lines, a.start, b.start, len);
+    };
+    const head2 = (i: number) => lines[i].text.trim().split(/\s+/).slice(0, 2).join(' ');
     const chorusAt = chorus2 ? 1 : titled.length === 1 && titled[0] === last && last > 0
       && sections[last].end - sections[last].start >= 3 && lines[sections[last].start].norm.includes(title) ? last
-      : last > 0 && anaphoric(sections[last]) && !sections.slice(0, last).some(anaphoric) ? last : -1;
+      : last > 0 && anaphoric(sections[last]) && !sections.slice(0, last).some(anaphoric) ? last
+      // 첫 두 연이 같은 길이·같은 멜로디의 절 짝이고 셋째 연이 길이가 다르면 그 셋째 연이 후렴.
+      // 단, 뒤쪽 연이 절과 같은 말로 다시 열리면(절 첫머리가 돌아오는 후렴) 판단을 미룸
+      : sections.length >= 4 && sections.every(s => s.repeat === 1) && parallel(sections[0], sections[1])
+        && sections[2].end - sections[2].start !== sections[0].end - sections[0].start
+        && !sections.slice(2).some(s => head2(s.start) === head2(sections[0].start)) ? 2 : -1;
     // 맨 끝의 한 줄짜리 연(“영원히-” 같은 맺음말)은 아웃트로
     const tail = last >= 2 && sections[last].end - sections[last].start === 1 && chorusAt !== last ? last : -1;
     return finishLabels(sections, sections.map((_, k) => (k === chorusAt ? 'chorus' : k === tail ? 'outro' : 'verse')), lines);
