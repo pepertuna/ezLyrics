@@ -1152,8 +1152,12 @@ function regroup(sections: RawSection[], lines: Line[], title: string): Group[] 
   // 줄을 많이 차지해도 후렴이 아님. 자리 수가 같으면 곡을 여는 구절이 아닌 쪽(곡은 대개 절로 시작하고,
   // 절을 두 번씩 부르면 줄 수로는 절이 앞설 수 있음), 그다음 제목이 들어 있는 쪽(곡을 여는 절에 제목이 있는
   // 경우는 앞 조건에서 걸러짐), 차지하는 줄 수, 그것도 같으면 처음 등장이 늦은 쪽(후렴은 보통 벌스 뒤)
+  // 반복 없는 첫 절의 첫 줄이 제목으로 시작하고 그 줄이 다시 안 나오면(“네 안에 착한 일을 …”) 제목은 절 첫머리를 딴 것이라
+  // 후렴 단서가 못 됨 (첫 줄이 후렴 첫 줄로 다시 나오는 곡은 제외)
+  const titleOpensVerse = !!title && sections[0]?.group === -1 && lines[0]?.norm.startsWith(title)
+    && !lines.some((l, i) => i > 0 && l.norm === lines[0].norm);
   const hasTitle = (g: Group): number => {
-    if (!title) return 0;
+    if (!title || titleOpensVerse) return 0;
     const o = g.occ[0];
     return lines.slice(o.start, o.end).some(l => l.norm.includes(title)) ? 1 : 0;
   };
