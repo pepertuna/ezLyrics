@@ -1202,8 +1202,16 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
     const titled = title.length >= 3
       ? sections.flatMap((s, k) => (lines.slice(s.start, s.end).some(l => l.norm.includes(title)) ? [k] : [])) : [];
     const last = sections.length - 1;
+    // 연의 거의 모든 줄(3/4 이상)이 같은 첫 낱말로 시작하면(“(예수) 나를 덮어주시네 / (예수) 나를 안아주시네 …”) 후크를 되풀이하는 후렴
+    const anaphoric = (s: RawSection): boolean => {
+      if (s.end - s.start < 5) return false;
+      const heads = lines.slice(s.start, s.end).map(l => l.text.trim().split(/\s+/)[0]);
+      const most = Math.max(...heads.map(h => heads.filter(x => x === h).length));
+      return most * 4 >= heads.length * 3;
+    };
     const chorusAt = chorus2 ? 1 : titled.length === 1 && titled[0] === last && last > 0
-      && sections[last].end - sections[last].start >= 3 && lines[sections[last].start].norm.includes(title) ? last : -1;
+      && sections[last].end - sections[last].start >= 3 && lines[sections[last].start].norm.includes(title) ? last
+      : last > 0 && anaphoric(sections[last]) && !sections.slice(0, last).some(anaphoric) ? last : -1;
     return finishLabels(sections, sections.map((_, k) => (k === chorusAt ? 'chorus' : 'verse')), lines);
   }
   const chorusId = groups[0].id; // 가장 많은 줄을 차지하는 반복 그룹
