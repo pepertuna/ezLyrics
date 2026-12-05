@@ -858,7 +858,24 @@ function tidySections(sections: RawSection[], lines: Line[], ssm: Float32Array[]
     cur = collapsed;
   }
   cur = collapseRepeats(mergeRecurringRuns(pairAlternatingHalves(cur, ssm, opt)), ssm, opt);
-  return pairShortStanzas(mergeVerseOpeners(splitStanzas(absorbTrailingLine(absorbStanzaTails(mergeCutStanzas(dissolveStanzaHeads(cur, lines), lines), lines), lines, ssm, opt), lines), lines));
+  return realignRepeatPhase(pairShortStanzas(mergeVerseOpeners(splitStanzas(absorbTrailingLine(absorbStanzaTails(mergeCutStanzas(dissolveStanzaHeads(cur, lines), lines), lines), lines, ssm, opt), lines), lines)), lines, ssm, opt);
+}
+
+// 후렴 첫 줄이 매번 조금씩 다르면("그래도 …" / "오 나의 …") 반복 블록이 한 줄 늦게 시작해
+// 각 반복의 마지막 줄이 실은 다음 반복의 첫 줄인 상태로 잡힘. 반복 구절 바로 앞 줄(빈 줄 없이 이어짐)이
+// 반복 단위의 마지막 줄과 닮았고 뒤에 같은 그룹의 한 줄 모자란 조각이 이어지면, 구절 전체를 한 줄 앞당김
+function realignRepeatPhase(sections: RawSection[], lines: Line[], ssm: Float32Array[], opt: SegmentOptions): RawSection[] {
+  const out = sections.map(s => ({ ...s }));
+  for (let i = 1; i + 1 < out.length; i++) {
+    const p = out[i - 1], s = out[i], n = out[i + 1];
+    if (s.group === -1 || s.repeat < 2 || p.group !== -1 || p.end - p.start < 2) continue;
+    const unit = (s.end - s.start) / s.repeat;
+    if (unit < 3 || !Number.isInteger(unit) || lines[s.start].breakBefore || lines[s.end].breakBefore) continue;
+    if (n.group !== s.group || n.repeat !== 1 || n.end - n.start !== unit - 1) continue;
+    if (ssm[s.start - 1][s.start + unit - 1] < softThreshold(opt)) continue;
+    p.end--; s.start--; s.end--; n.start--;
+  }
+  return out;
 }
 
 // 2절이 1절과 같은 첫 한두 줄로 시작하고 나머지는 가사가 다르면, 그 첫 줄들만 반복 그룹으로 떨어져 나와 절이 둘로 잘림.
