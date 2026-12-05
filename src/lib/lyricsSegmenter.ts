@@ -1431,6 +1431,8 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
       // 브릿지가 이미 나왔으면 이건 곡을 마무리하는 부분.
       // 마지막 후렴이 변형돼 반복으로 안 잡힌 경우에 흔함 (… Chorus · Bridge · 변형 후렴)
       if (detailed.includes('bridge')) return 'outro';
+      // 두 줄 이하이고 후렴 줄을 거의 그대로(한두 낱말만 바꿔) 부르면, 절과 음절 수가 맞아도 후렴 끝 마무리
+      if (size <= 2 && nearChorus(s) >= 0.8) return 'outro';
       if (afterTwo && verseLike(k)) return 'verse';
       if (size <= Math.max(2, chorusLen / 2) || nearChorus(s) >= 0.5) return 'outro';
       // 마지막 후렴 뒤 새 구절로 끝나면 브릿지로 끝나는 곡으로 봄 (워십 곡에 흔함. 절로 끝나는 곡은 드묾)
