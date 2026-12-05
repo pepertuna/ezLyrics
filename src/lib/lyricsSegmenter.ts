@@ -1248,6 +1248,14 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
     // (후렴은 제목으로 여는 경우가 많음. 끝줄에만 제목이 있으면 곡을 맺는 한 마디일 수 있어 제외)
     const titled = title.length >= 3
       ? sections.flatMap((s, k) => (lines.slice(s.start, s.end).some(l => l.norm.includes(title)) ? [k] : [])) : [];
+    // 빈 줄도 반복도 없는 한 덩어리 곡에서, 앞쪽 세 줄 이상 뒤·끝 세 줄 이상 앞의 줄이 제목으로 처음 시작하면
+    // 거기서부터가 제목을 부르는 후렴 ("… 6줄 · 주님을 예배하는 것 … 4줄")
+    if (sections.length === 1 && title.length >= 4) {
+      const s = sections[0];
+      const k = lines.findIndex((l, i) => i >= s.start + 3 && i <= s.end - 3 && l.norm.startsWith(title));
+      if (k > 0 && !lines.slice(s.start, k).some(l => l.norm.includes(title)))
+        return finishLabels([{ ...s, end: k }, { ...s, start: k }], ['verse', 'chorus'], lines);
+    }
     const last = sections.length - 1;
     // 연의 거의 모든 줄(3/4 이상)이 같은 첫 낱말로 시작하면(“(예수) 나를 덮어주시네 / (예수) 나를 안아주시네 …”) 후크를 되풀이하는 후렴
     const anaphoric = (s: RawSection): boolean => {
@@ -1261,6 +1269,12 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
       return len >= 3 && b.end - b.start === len && sameVerse(lines, a.start, b.start, len);
     };
     const head2 = (i: number) => lines[i].text.trim().split(/\s+/).slice(0, 2).join(' ');
+    // 연 안에서 같은 줄을 한 번 더 부르는(“여호와께 돌아가자 / … / 여호와께 돌아가자 / …”) 넉 줄 이상 연은 후크를 되풀이하는 후렴.
+    // (바로 잇달아 되풀이하는 줄 — 끝맺음 후크나 “A A A B” 꼴 절 — 은 제외) 곡 첫 연이 아니고 그런 연이 딱 하나일 때만
+    const echoes = (s: RawSection): boolean => s.end - s.start >= 4
+      && lines.slice(s.start, s.end).some((l, i, arr) => l.norm.length >= 4 && arr[i - 1]?.norm !== l.norm
+        && arr.some((m, j) => j < i - 1 && m.norm === l.norm && arr[j + 1].norm !== l.norm));
+    const echoAt = sections.flatMap((s, k) => (echoes(s) ? [k] : []));
     const chorusAt = chorus2 ? 1 : titled.length === 1 && titled[0] === last && last > 0
       && sections[last].end - sections[last].start >= 3 && lines[sections[last].start].norm.includes(title) ? last
       : last > 0 && anaphoric(sections[last]) && !sections.slice(0, last).some(anaphoric) ? last
@@ -1268,7 +1282,8 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
       // 단, 뒤쪽 연이 절과 같은 말로 다시 열리면(절 첫머리가 돌아오는 후렴) 판단을 미룸
       : sections.length >= 4 && sections.every(s => s.repeat === 1) && parallel(sections[0], sections[1])
         && sections[2].end - sections[2].start !== sections[0].end - sections[0].start
-        && !sections.slice(2).some(s => head2(s.start) === head2(sections[0].start)) ? 2 : -1;
+        && !sections.slice(2).some(s => head2(s.start) === head2(sections[0].start)) ? 2
+      : echoAt.length === 1 && echoAt[0] > 0 ? echoAt[0] : -1;
     // 맨 끝의 한 줄짜리 연(“영원히-” 같은 맺음말)은 아웃트로
     const tail = last >= 2 && sections[last].end - sections[last].start === 1 && chorusAt !== last ? last : -1;
     return finishLabels(sections, sections.map((_, k) => (k === chorusAt ? 'chorus' : k === tail ? 'outro' : 'verse')), lines);
@@ -1333,7 +1348,9 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
       // 두 줄 이하이고 세 번 넘게 나오며 첫 등장 말고는 늘 후렴 바로 뒤에 오는(후렴 · X · 후렴 · X · 후렴) 구절은, 늘 후렴 바로 앞에 붙어도
       // 절에서 후렴으로 넘어가는 다리가 아니라 빈 줄로 떼어 적은 후렴의 앞부분
       // 곡 맨 앞에 빈 줄로 떨어진 반복 없는 한 줄("우리 함께 고백합시다")은 인트로 — 그 뒤 구절도 곡을 여는 구절로 봄
-      const introLen = sections[0].group === -1 && sections[0].end - sections[0].start === 1 && lines[sections[0].end]?.breakBefore ? 1 : 0;
+      // 빈 줄이 없어도 그 한 줄이 후렴 첫 줄을 그대로 미리 부른 것("기뻐하고 감사하라" → 절 → 후렴 "기뻐하고 감사하라 …")이면 인트로
+      const introLen = sections[0].group === -1 && sections[0].end - sections[0].start === 1
+        && (lines[sections[0].end]?.breakBefore || lines[sections[0].start].norm === lines[chorusFirst].norm) ? 1 : 0;
       const chorusHeadPart = g.len <= 2 && g.len < groups[0].len && total >= 3 && after === total - 1 && before === total;
       groupType[g.id] = chorusHeadPart || afterVerse && (chorusMelody(first.start, len) || parallel) ? 'refrain'
         : firstIdx > firstC && after === total && (before < total || firstC > 0) && len <= groups[0].len ? 'post-chorus'
