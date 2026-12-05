@@ -1441,7 +1441,13 @@ function finishLabels(sections: RawSection[], types: SectionType[], lines: Line[
   // 한 후렴으로 합침. 왼쪽부터 둘씩 짝지음
   const items: { s: RawSection; type: SectionType; paired?: boolean }[] = [];
   const short = (x: RawSection) => x.repeat === 1 && x.end - x.start <= 3;
+  // 두 줄 이하 반복 그룹이 매번 빈 줄 없이 Verse 바로 뒤에 붙어 나오면(절마다 같은 끝 두 줄) 앞 절의 꼬리로 붙임
+  const tailGroup = (g: number): boolean => g !== -1 && sections.every((t, j) => t.group !== g
+    || (j > 0 && types[j] === 'verse' && types[j - 1] === 'verse' && t.repeat === 1 && t.end - t.start <= 2
+      && !lines[t.start].breakBefore && sections[j - 1].end === t.start && sections[j - 1].group !== g));
   sections.forEach((s, k) => {
+    const last = items[items.length - 1];
+    if (last && tailGroup(s.group) && last.type === 'verse') { last.s = { ...last.s, end: s.end, repeat: 1 }; return; }
     const prev = items[items.length - 1];
     if (prev && prev.type === 'outro' && types[k] === 'outro') prev.s = { ...prev.s, end: s.end, group: -1, repeat: 1 };
     else if (prev && !prev.paired && prev.type === 'chorus' && types[k] === 'chorus' && prev.s.end === s.start
