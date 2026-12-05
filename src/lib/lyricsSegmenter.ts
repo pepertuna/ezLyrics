@@ -775,6 +775,16 @@ function splitStanzas(sections: RawSection[], lines: Line[]): RawSection[] {
         continue;
       }
     }
+    if (!period && s.group === -1 && size >= 6) {
+      // 반복 없는 덩어리 안에서, 앞의 다른 연을 여는 줄과 같은 말(네 글자 이상)로 시작하는 줄이 있으면 그 앞에서 자름.
+      // 예) 1연 "참 아름다운 곳이라 …" · [2연 … "참 아름다워라 …"] → 2연 | 3연 (빈 줄 없이 붙은 새 연이 1연처럼 시작)
+      // (덩어리 자신의 첫 줄과 닮은 줄은 연 안의 대구일 수 있어 보지 않음)
+      const head4 = (k: number) => lines[k].norm.slice(0, 4);
+      const opener = new Set(sections.filter(t => t.end <= s.start).map(t => head4(t.start)).filter(h => h.length === 4));
+      const cut = Array.from({ length: size - 5 }, (_, i) => s.start + 3 + i)
+        .find(k => opener.has(head4(k)) && head4(k) !== head4(s.start) && lines[k].norm !== lines[s.start].norm);
+      if (cut !== undefined) { out.push({ ...s, end: cut }, { ...s, start: cut }); continue; }
+    }
     if (!period) { out.push(s); continue; }
     let st = s.start, k = 0;
     while (s.end - st - period >= 2) { // 한 줄만 남으면 끝 조각에 붙여 둠
@@ -1257,7 +1267,7 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
       // 절에서 후렴으로 넘어가는 다리가 아니라 빈 줄로 떼어 적은 후렴의 앞부분
       const chorusHeadPart = g.len <= 2 && g.len < groups[0].len && total >= 3 && after === total - 1 && before === total;
       groupType[g.id] = chorusHeadPart || afterVerse && (chorusMelody(first.start, len) || parallel) ? 'refrain'
-        : firstIdx > firstC && after === total && (before < total || firstC > 0) && len < groups[0].len ? 'post-chorus'
+        : firstIdx > firstC && after === total && (before < total || firstC > 0) && len <= groups[0].len ? 'post-chorus'
         : afterVerse && !likeVerse && !loopsBack(g.id) && firstIdx > 0 && !echoesChorusEnd ? 'pre-chorus' : 'verse'; // 곡을 여는 구절은 프리코러스가 아님
     } else if (firstIdx < firstC) {
       groupType[g.id] = 'verse'; // 첫 후렴보다 먼저 나와 되풀이되는 구절 = 같은 가사로 다시 부르는 절
