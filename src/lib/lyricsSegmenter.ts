@@ -84,6 +84,8 @@ interface Line {
   breakBefore: boolean;
   /** 빈 줄이 두 줄 이상이거나 라벨 줄로 나뉜, 더 강한 경계인지 */
   strongBefore?: boolean;
+  /** 바로 앞 라벨 줄([Chorus], 후렴 등)이 알려 준 태그 */
+  hint?: SectionType;
 }
 interface Run {
   a: number;
@@ -152,6 +154,17 @@ const COARSE_TYPE: Record<DetailedType, SectionType> = {
 // [Chorus], (후렴), Verse 1: 같은 기존 라벨 줄 → 제거하고 경계로만 사용
 const TAG_WORDS =
   '(?:verse|chorus|hook|bridge|intro|outro|pre-?chorus|post-?chorus|refrain|rap|interlude|벌스|절|후렴|훅|브릿지|브리지|인트로|아웃트로|간주|랩)';
+// 라벨 줄 글자 → 태그. 사람이 직접 적어 둔 라벨은 분석보다 믿을 만하므로 그 줄에서 시작하는 구절의 태그로 씀
+// (rap·interlude·간주처럼 대응하는 태그가 없는 라벨은 경계로만 씀)
+function tagHint(t: string): SectionType | undefined {
+  const w = t.toLowerCase();
+  if (/pre-?chorus/.test(w)) return 'pre-chorus';
+  if (/post-?chorus|chorus|hook|refrain|후렴|훅/.test(w)) return 'chorus';
+  if (/bridge|브릿지|브리지/.test(w)) return 'bridge';
+  if (/outro|아웃트로/.test(w)) return 'outro';
+  if (/verse|벌스|intro|인트로|절/.test(w)) return 'verse';
+  return undefined;
+}
 const TAG_RE = new RegExp(
   `^\\s*(?:[\\[\\(（【]\\s*${TAG_WORDS}[^\\]\\)）】]{0,15}[\\]\\)）】]|${TAG_WORDS}\\s*\\d*\\s*:?)\\s*$`,
   'i',
@@ -186,17 +199,18 @@ export function syllables(text: string): number {
 // 두 줄마다 빈 줄을 넣어 둔 가사(벅스에 종종 있음)는 빈 줄이 구절 경계가 아니라 두 줄 묶음 표시다.
 // 빈 줄로 나뉜 연이 대부분 2줄이면, 2줄짜리 연이 잇달아 나오는 곳에서 두 연씩 짝지어 4줄 연으로 봄.
 // 빈 줄 두 줄 이상·라벨 줄로 나뉜 경계는 그대로 두고, 거기서 짝을 새로 시작함
-function pairCouplets(lines: Line[], strong: boolean[]): void {
+function pairCouplets(lines: Line[], strong: boolean[]): boolean {
   const starts = lines.flatMap((l, i) => (l.breakBefore ? [i] : []));
   const lens = starts.map((st, k) => (starts[k + 1] ?? lines.length) - st);
   const twos = lens.filter(n => n === 2).length;
-  if (lens.length < 4 || twos * 2 <= lens.length) return;
+  if (lens.length < 4 || twos * 2 <= lens.length) return false;
   let odd = false; // 짝의 두 번째 연 차례인지
   starts.forEach((st, k) => {
     if (lens[k] !== 2 || strong[st]) { odd = lens[k] === 2; return; }
     if (odd) lines[st].breakBefore = false;
     odd = !odd;
   });
+  return true;
 }
 
 function parseLines(text: string, title = ''): Line[] {
@@ -206,10 +220,11 @@ function parseLines(text: string, title = ''): Line[] {
   const blankCount: number[] = []; // 줄 앞의 빈 줄 수
   const taggedAt: boolean[] = [];
   let blanks = 0, tagged = false;
+  let hint: SectionType | undefined;
   for (let ri = 0; ri < raw.length; ri++) {
     let t = raw[ri].trim();
     if (!t) { blanks++; continue; }
-    if (TAG_RE.test(t)) { tagged = true; continue; }
+    if (TAG_RE.test(t)) { tagged = true; hint = tagHint(t); continue; }
     // 절 번호: "1." 만 있는 줄은 라벨 줄처럼, "1.목마른 사슴이" 처럼 줄 앞에 붙은 번호는 떼고 연의 시작으로 봄.
     // 첫 줄의 "03. 오늘 이 하루도" 처럼 번호 붙은 머리줄 뒤에 빈 줄이 두 줄 이상 오면 앨범 트랙 제목이므로 버림
     const num = /^(\d{1,2})[.)]\s*(.*)$/.exec(t);
@@ -229,7 +244,8 @@ function parseLines(text: string, title = ''): Line[] {
     // "(x2)" 만 있는 줄이나 "…………(×2)" 처럼 글자 없이 기호만 남는 줄
     if (!lineText || !normalize(lineText)) continue;
     const first = !lines.length;
-    lines.push({ text: lineText, norm: normalize(lineText), syl: syllables(lineText), breakBefore: first || blanks > 0 || tagged });
+    lines.push({ text: lineText, norm: normalize(lineText), syl: syllables(lineText), breakBefore: first || blanks > 0 || tagged, hint });
+    hint = undefined;
     strong.push(first || blanks > 1 || tagged);
     blankCount.push(blanks);
     taggedAt.push(tagged);
@@ -249,11 +265,14 @@ function parseLines(text: string, title = ''): Line[] {
     }
   }
   lines.forEach((l, i) => { l.strongBefore = strong[i]; });
-  pairCouplets(lines, strong);
+  const couplets = pairCouplets(lines, strong);
   // 줄마다 빈 줄을 넣어 둔 가사는 빈 줄이 연 구분 구실을 못 하므로 무시
   // (두 줄마다 넣은 가사는 위에서 두 연씩 짝지은 뒤라 여기 걸리지 않음)
+  // 단, 두 줄 묶음 가사가 아니고 연이 대부분 2줄 이상이면(한 줄짜리 연이 절반 미만) 짧은 연이 많은 것일 뿐이므로 빈 줄을 그대로 믿음
   const breaks = lines.filter(l => l.breakBefore).length;
-  if (lines.length >= 8 && breaks / lines.length > MAX_BREAK_RATIO) {
+  const stanzaStarts = lines.flatMap((l, i) => (l.breakBefore ? [i] : []));
+  const singles = stanzaStarts.filter((st, k) => (stanzaStarts[k + 1] ?? lines.length) - st === 1).length;
+  if (lines.length >= 8 && breaks / lines.length > MAX_BREAK_RATIO && (couplets || singles * 2 >= stanzaStarts.length)) {
     lines.forEach((l, i) => { l.breakBefore = i === 0; });
   }
   return lines;
@@ -453,6 +472,8 @@ function absorbOrphans(sections: RawSection[], lines: Line[]): RawSection[] {
     if (toPrev && toNext && prev.group === next.group && prev.end - prev.start > 1) {
       prev.end = s.end; prev.repeat = 1; continue;
     }
+    // 앞 구간의 끝줄을 그대로 한 번 더 부른 메아리 줄("… 나의 힘 나의 소망 되시네" ×2)이면 앞 구간에 붙임
+    if (toPrev && prev.group !== next.group && lines[s.start].norm === lines[prev.end - 1].norm) { prev.end = s.end; prev.repeat = 1; continue; }
     if (toNext) { next.start = s.start; next.repeat = 1; }          // 다음 구간의 첫 줄로
     else if (toPrev) { prev.end = s.end; prev.repeat = 1; }         // 앞 구간의 마지막 줄로
     else out.push({ ...s });
@@ -555,6 +576,10 @@ function mergeCompanions(sections: RawSection[], lines: Line[]): RawSection[] | 
           : sections[h + 1].group === -1 && size(sections[h + 1]) === lenB));
       if (ok) bwd = fwd = true; else variants = [];
     }
+    // 후렴 뒷부분(B)으로 곡을 여는 경우: B 가 곡 첫머리 말고는 늘 A 바로 뒤에만 나오고 A 뒤엔 늘 B 이면 서로 붙어 다니는 짝으로 봄
+    // 예) [B][절 …][A][B] … [A][B] — 첫머리 B 는 따로 두고 나머지 A·B 를 한 후렴으로 합침
+    if (fwd && !bwd && occ.get(gb)!.length >= 3
+      && occ.get(gb)!.every(k => k === 0 || sections[k - 1]?.group === ga)) bwd = true;
     if (mutualOnly ? !(fwd && bwd) : !((fwd || bwd) && (singleA || singleB))) continue;
     // 한 줄짜리 조각이 제 자신과 잇달아 나오면(후렴 안의 "주는 나의 힘이요" ×3 같은 훅) 다른 구절의 끝·첫 줄이 아니라
     // 후렴의 일부이므로, 한쪽 방향만 성립하는 짝으로 여러 줄짜리 구절(앞 절 등)에 붙이지 않음
@@ -755,8 +780,38 @@ function absorbTrailingLine(sections: RawSection[], lines: Line[], ssm: Float32A
 
 // 조각 정리 순서: 자투리 흡수 → 연 끝줄 붙이기 → (붙어 다니는 조각 합치기 ↔ 연속 반복 접기) 를 더 바뀌지 않을 때까지
 //  → 끝에 남은 한 줄 → 빈 줄 없이 붙은 절 나누기
+// 한 줄짜리 반복 그룹 안에 글자가 거의 같은 서로 다른 두 줄이 섞여 있으면("주의 이름 높이며" ×4 · "주의 이름 높이리" ×5)
+// 두 줄이 한 그룹으로 묶여 구절이 그 줄에서 잘림. 똑같은 줄끼리 두 번 이상씩 나오는 무리가 둘 이상이면 무리마다 그룹을 나눔
+function splitLookalikeGroups(sections: RawSection[], lines: Line[]): RawSection[] {
+  let nextId = Math.max(-1, ...sections.map(t => t.group)) + 1;
+  const newId = new Map<string, number>();
+  const out = sections.map(t => ({ ...t }));
+  for (const g of new Set(sections.filter(t => t.group !== -1).map(t => t.group))) {
+    const occ = out.filter(t => t.group === g);
+    if (occ.some(t => t.end - t.start !== 1 || t.repeat !== 1)) continue;
+    const byText = new Map<string, RawSection[]>();
+    for (const t of occ) byText.set(lines[t.start].norm, [...(byText.get(lines[t.start].norm) ?? []), t]);
+    const clusters = [...byText.values()];
+    if (clusters.length < 2 || clusters.some(c => c.length < 2)) continue;
+    // 한 무리는 늘 같은 구절 바로 앞에만 나오고(그 구절의 첫 줄), 다른 무리는 그 앞에 한 번도 안 올 때만
+    const nextOf = (t: RawSection) => out[out.indexOf(t) + 1]?.group ?? -1;
+    const leads = clusters.some(c => {
+      const n = nextOf(c[0]);
+      return n !== -1 && n !== g && c.every(t => nextOf(t) === n)
+        && clusters.every(o => o === c || o.every(t => nextOf(t) !== n));
+    });
+    if (!leads) continue;
+    clusters.slice(1).forEach((c, k) => {
+      const key = `${g}:${k}`;
+      if (!newId.has(key)) newId.set(key, nextId++);
+      c.forEach(t => { t.group = newId.get(key)!; });
+    });
+  }
+  return out;
+}
+
 function tidySections(sections: RawSection[], lines: Line[], ssm: Float32Array[], opt: SegmentOptions): RawSection[] {
-  let cur = stickLoneLines(absorbOrphans(sections, lines), lines);
+  let cur = stickLoneLines(absorbOrphans(splitLookalikeGroups(sections, lines), lines), lines);
   for (let guard = 0; guard < 500; guard++) {
     const merged = mergeCompanions(cur, lines);
     if (merged) { cur = merged; continue; }
@@ -764,13 +819,108 @@ function tidySections(sections: RawSection[], lines: Line[], ssm: Float32Array[]
     if (collapsed.length === cur.length) break;
     cur = collapsed;
   }
-  return splitStanzas(absorbTrailingLine(absorbStanzaTails(mergeCutStanzas(dissolveStanzaHeads(cur, lines), lines), lines), lines, ssm, opt), lines);
+  cur = collapseRepeats(mergeRecurringRuns(pairAlternatingHalves(cur, ssm, opt)), ssm, opt);
+  return pairShortStanzas(mergeVerseOpeners(splitStanzas(absorbTrailingLine(absorbStanzaTails(mergeCutStanzas(dissolveStanzaHeads(cur, lines), lines), lines), lines, ssm, opt), lines), lines));
+}
+
+// 2절이 1절과 같은 첫 한두 줄로 시작하고 나머지는 가사가 다르면, 그 첫 줄들만 반복 그룹으로 떨어져 나와 절이 둘로 잘림.
+// 곡 첫머리에서 시작하는 두 줄 이하 그룹이 매번 반복 없는 세 줄 이상 구절 바로 앞에만(빈 줄 없이) 나오면 그 구절에 붙임
+function mergeVerseOpeners(sections: RawSection[], lines: Line[]): RawSection[] {
+  const g = sections[0]?.group;
+  if (g === undefined || g === -1) return sections;
+  const at = sections.flatMap((s, i) => (s.group === g ? [i] : []));
+  const size = (x: RawSection) => x.end - x.start;
+  const ok = at.length >= 2 && at.every(i => {
+    const s = sections[i], t = sections[i + 1];
+    return s.repeat === 1 && size(s) <= 2 && !!t && t.group === -1 && t.repeat === 1 && size(t) >= 3 && !lines[t.start].breakBefore;
+  });
+  if (!ok) return sections;
+  const out: RawSection[] = [];
+  for (let i = 0; i < sections.length; i++) {
+    if (at.includes(i)) { out.push({ start: sections[i].start, end: sections[i + 1].end, group: -1, repeat: 1 }); i++; }
+    else out.push(sections[i]);
+  }
+  return out;
+}
+
+// 빈 줄을 두 줄마다 넣은 가사: 반복 없는 두 줄짜리 조각이 셋 이상 잇따르면 절 하나가 여러 조각으로 잘린 것.
+// 두 조각씩 묶어 네 줄 절로 만듦 (홀수로 남는 끝 조각은 그대로)
+function pairShortStanzas(sections: RawSection[]): RawSection[] {
+  const short = (s?: RawSection) => !!s && s.group === -1 && s.repeat === 1 && s.end - s.start === 2;
+  const out: RawSection[] = [];
+  for (let i = 0; i < sections.length;) {
+    let j = i;
+    while (short(sections[j])) j++;
+    if (j - i < 3) { out.push(sections[i]); i++; continue; }
+    for (let k = i; k < j; k += 2) {
+      out.push(k + 1 < j ? { start: sections[k].start, end: sections[k + 1].end, group: -1, repeat: 1 } : sections[k]);
+    }
+    i = j;
+  }
+  return out;
+}
+
+// 후렴 안에서 한 소절이 되풀이되면("예배합니다 / 찬양합니다 / 셋째 줄 A" + "예배합니다 / 찬양합니다 / 셋째 줄 B")
+// 후렴이 [X][Y][X][Z] 처럼 여러 조각으로 잘림. 이런 조각 순서(안에 같은 조각이 두 번 이상 들어 있음)가 곡에서 두 번 이상 나오고
+// 그 조각들이 이 순서 밖에서는 한 번도 나오지 않으면, 순서마다 한 구절로 합침
+function mergeRecurringRuns(sections: RawSection[]): RawSection[] {
+  for (let k = 6; k >= 3; k--) {
+    for (let i = 0; i + k <= sections.length; i++) {
+      const run = sections.slice(i, i + k);
+      if (run.some(s => s.group === -1 || s.repeat !== 1)) continue;
+      const key = run.map(s => s.group);
+      const groups = new Set(key);
+      if (groups.size === key.length || groups.size < 2) continue;
+      const at: number[] = [];
+      for (let j = 0; j + k <= sections.length;) {
+        if (sections.slice(j, j + k).every((s, r) => s.group === key[r] && s.repeat === 1)) { at.push(j); j += k; } else j++;
+      }
+      const inside = sections.filter(s => groups.has(s.group)).length;
+      if (at.length < 2 || inside !== at.length * k) continue;
+      const g = Math.max(...sections.map(s => s.group)) + 1;
+      const out: RawSection[] = [];
+      for (let j = 0; j < sections.length;) {
+        if (at.includes(j)) { out.push({ start: sections[j].start, end: sections[j + k - 1].end, group: g, repeat: 1 }); j += k; }
+        else out.push(sections[j++]);
+      }
+      return mergeRecurringRuns(out);
+    }
+  }
+  return sections;
+}
+
+// 후렴이 비슷한 두 반쪽으로 된 경우("주님 감사해요 ×2 / 셋째 줄 A" + "주님 감사해요 ×2 / 셋째 줄 B"): 두 반쪽이 같은 그룹으로
+// 잡히지만 셋째 줄이 달라 접히지 않고 3줄씩 따로 남음. 같은 그룹이 늘 [반쪽 A][반쪽 B] 짝으로만 이어서 나오면 한 구절로 합침
+function pairAlternatingHalves(sections: RawSection[], ssm: Float32Array[], opt: SegmentOptions): RawSection[] {
+  const same = (a: RawSection, b: RawSection) => a.end - a.start === b.end - b.start
+    && Array.from({ length: a.end - a.start }, (_, i) => ssm[a.start + i][b.start + i] >= opt.threshold).every(Boolean);
+  let out = sections;
+  for (const g of new Set(sections.filter(s => s.group !== -1).map(s => s.group))) {
+    const at = out.flatMap((s, i) => (s.group === g ? [i] : []));
+    if (at.length < 4 || at.length % 2 || at.some(i => out[i].repeat !== 1)) continue;
+    // 짝마다 바로 붙어 있고, 짝 안의 두 반쪽은 서로 다르며, 모든 짝의 앞쪽끼리 · 뒤쪽끼리는 같아야 함
+    let ok = true;
+    for (let p = 0; p < at.length && ok; p += 2) {
+      const a = out[at[p]], b = out[at[p + 1]];
+      ok = at[p + 1] === at[p] + 1 && !same(a, b) && same(a, out[at[0]]) && same(b, out[at[1]]);
+    }
+    if (!ok) continue;
+    const firsts = new Set(at.filter((_, p) => p % 2 === 0));
+    const next: RawSection[] = [];
+    for (let i = 0; i < out.length; i++) {
+      if (firsts.has(i)) { next.push({ start: out[i].start, end: out[i + 1].end, group: g, repeat: 1 }); i++; }
+      else next.push(out[i]);
+    }
+    out = next;
+  }
+  return out;
 }
 
 // 반복 구절 바로 뒤에 빈 줄 없이 붙은 처음 보는 한두 줄이 그 연을 끝내면, 반복 구절의 끝을 바꿔 부른 것으로 보고 붙임.
 // 예) 마지막 후렴: "그 생명 내 …" 세 줄 + "믿음의 닻 주 …" / "주께 붙들려 …" (원래 끝줄 대신 새 두 줄)
 function absorbStanzaTails(sections: RawSection[], lines: Line[]): RawSection[] {
-  if (lines.filter((l, k) => k > 0 && l.breakBefore).length < 2) return sections;
+  if (lines.filter((l, k) => k > 0 && l.breakBefore).length < 2) return mergeVerseTails(sections);
+  sections = mergeStanzaTails(sections, lines);
   const brk = (i: number) => i === 0 || i >= lines.length || lines[i].breakBefore;
   const out: RawSection[] = [];
   for (const s of sections) {
@@ -787,12 +937,66 @@ function absorbStanzaTails(sections: RawSection[], lines: Line[]): RawSection[] 
     // 찬송가처럼 연 끝 한두 줄을 곧바로 한 번 더 부르는 경우(“무슨 일을 만나든지 / 만사형통하리라” ×2): 연 첫머리부터
     // 반복 없이 이어지다 같은 연 안에서 끝줄들만 되풀이하고 연이 끝나면 그 되풀이까지 한 연으로 봄
     const unit = (s.end - s.start) / s.repeat;
-    if (prev && prev.group === -1 && brk(prev.start) && s.group !== -1 && s.repeat > 1 && unit <= 2
+    if (prev && prev.group === -1 && brk(prev.start) && s.group !== -1 && s.repeat === 2 && unit <= 2
       && !brk(s.start) && brk(s.end) && prev.end - prev.start >= unit) {
       prev.end = s.end;
       continue;
     }
     out.push({ ...s });
+  }
+  return mergeVerseTails(out);
+}
+
+// 절마다 끝 한두 줄만 같은 곡(“… / 살아가는 그 은혜 / 얼마나 크고 아름다운지”): 같은 끝줄이 반복으로 잡혀
+// [다른 앞줄][같은 끝줄] 로 쪼개짐. [앞줄 A][끝줄][앞줄 B][끝줄] 처럼 절이 연달아 두 번 나오는 자리가 있고,
+// 끝줄이 나오는 곳마다 바로 앞이 같은 길이의 반복 없는 앞줄이면 앞줄과 끝줄을 한 절로 붙임.
+// (프리코러스는 늘 후렴으로 넘어가므로 [절][프리][절][프리] 가 연달아 나오지 않음)
+function mergeVerseTails(sections: RawSection[]): RawSection[] {
+  const size = (x: RawSection) => x.end - x.start;
+  let out = sections;
+  for (const g of new Set(sections.filter(s => s.group !== -1).map(s => s.group))) {
+    const at = out.flatMap((s, i) => (s.group === g ? [i] : []));
+    if (at.length < 2 || at[0] === 0 || at.some(i => out[i].repeat !== 1)) continue;
+    const heads = at.map(i => out[i - 1]);
+    const hl = size(heads[0]);
+    if (heads.some(h => h.group !== -1 || size(h) !== hl) || at.some(i => size(out[i]) > hl)) continue;
+    // 끝줄 그룹이 곡에서 가장 많이 불리는 구절이면 후렴이다(절 · 후렴 · 절 · 후렴). 더 크게 반복되는 다른 구절이 있을 때만
+    const lines = (id: number) => out.filter(s => s.group === id).reduce((n, s) => n + size(s), 0);
+    const mine = lines(g);
+    if (![...new Set(out.map(s => s.group))].some(id => id !== -1 && id !== g && lines(id) > mine)) continue;
+    // 연달아 두 절: 끝줄 바로 뒤에 같은 길이의 반복 없는 앞줄, 그 뒤에 다시 이 끝줄
+    if (!at.some(i => out[i + 1]?.group === -1 && size(out[i + 1]) === hl && out[i + 2]?.group === g)) continue;
+    const next: RawSection[] = [];
+    for (let i = 0; i < out.length; i++) {
+      if (at.includes(i + 1)) { next.push({ start: out[i].start, end: out[i + 1].end, group: -1, repeat: 1 }); i++; }
+      else next.push(out[i]);
+    }
+    out = next;
+  }
+  return out;
+}
+
+// 빈 줄로 연을 나눈 가사에서, 절마다 연 끝에 같은 한두 줄이 빈 줄 없이 붙어 있으면(“… / 성령 그분이 계시네 / 나와 함께 하시네”)
+// 그 줄들은 프리코러스가 아니라 절의 끝. 그 그룹이 나오는 자리마다 연 첫머리부터 이어진 앞 구절 바로 뒤, 같은 연 안에서
+// 연을 끝내고, 절이 연달아 두 번 나오는 자리([절 A + 끝줄][절 B + 끝줄])가 있을 때만 붙임
+function mergeStanzaTails(sections: RawSection[], lines: Line[]): RawSection[] {
+  const brk = (i: number) => i === 0 || i >= lines.length || lines[i].breakBefore;
+  const size = (x: RawSection) => x.end - x.start;
+  let out = sections;
+  for (const g of new Set(sections.filter(s => s.group !== -1).map(s => s.group))) {
+    const at = out.flatMap((s, i) => (s.group === g ? [i] : []));
+    if (at.length < 2 || at[0] === 0 || at.some(i => out[i].repeat !== 1 || size(out[i]) > 2)) continue;
+    const ok = at.every(i => {
+      const h = out[i - 1], t = out[i];
+      return h.group !== g && h.repeat === 1 && size(h) > size(t) && brk(h.start) && !brk(t.start) && brk(t.end);
+    });
+    if (!ok || !at.some(i => out[i + 2]?.group === g && out[i + 1].group !== g)) continue;
+    const next: RawSection[] = [];
+    for (let i = 0; i < out.length; i++) {
+      if (at.includes(i + 1)) { next.push({ start: out[i].start, end: out[i + 1].end, group: out[i].group, repeat: 1 }); i++; }
+      else next.push(out[i]);
+    }
+    out = next;
   }
   return out;
 }
@@ -917,6 +1121,24 @@ function regroup(sections: RawSection[], lines: Line[], title: string): Group[] 
     const k = groups.findIndex((g, i) => i > 0 && g.occ.length >= 2 && g.occ.length === groups[0].occ.length - 1
       && g.occ.some(s => s.repeat > 1) && (g.score >= 2 * groups[0].score || (g.occ[0].repeat > 1 && g.score >= groups[0].score && g.occ[0].start < groups[0].occ[1].start)));
     if (k > 0) groups.unshift(...groups.splice(k, 1));
+    // 1등이 두 자리뿐인데, 곡 끝에서 한 자리에 세 번 넘게 몰아 부르며 줄을 두 배 넘게 차지하는 구절이 있으면 그쪽이 후렴
+    // 예) 절 · "찬양해 크신 왕께 …" · 절 · "찬양해 …" · "만유의 주재 …" ×4 · 마무리
+    else if (groups[0].occ.length === 2) {
+      const j = groups.findIndex((g, i) => i > 0 && g.occ.length === 1 && g.occ[0].repeat >= 3
+        && g.score >= 2 * groups[0].score && g.occ[0].start > groups[0].occ[1].start);
+      if (j > 0) groups.unshift(...groups.splice(j, 1));
+    }
+  }
+  // 1등이 곡을 열고, 나올 때마다 가사가 조금씩 다른데(“날마다 … 처럼” / “봄마다 … 처럼” — 1절 · 2절이 닮아 한 그룹이 됨)
+  // 가사가 매번 똑같고 그 자리에서 거듭 불리는 다른 후보가 있으면 그쪽이 후렴 (절은 가사가 바뀌고 후렴은 그대로)
+  if (groups.length > 1 && opens(groups[0])) {
+    const text = (s: RawSection) => lines.slice(s.start, s.start + (s.end - s.start) / s.repeat).map(l => l.norm).join('|');
+    const exact = (g: Group) => g.occ.every(s => text(s) === text(g.occ[0]));
+    if (!exact(groups[0])) {
+      const k = groups.findIndex((g, i) => i > 0 && g.occ.length >= 2 && exact(g) && !opens(g)
+        && g.occ.some(s => s.repeat > 1) && 2 * g.score >= groups[0].score);
+      if (k > 0) groups.unshift(...groups.splice(k, 1));
+    }
   }
   groups.forEach((g, id) => { g.id = id; g.occ.forEach(s => (s.group = id)); });
   return groups;
@@ -925,7 +1147,15 @@ function regroup(sections: RawSection[], lines: Line[], title: string): Group[] 
 // ---------- 6. 라벨링 ----------
 function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Array[], lines: Line[], title = ''): LabeledSection[] {
   if (!groups.length) {
-    return sections.map((s, k) => ({ ...s, type: 'verse', label: `Verse ${k + 1}` })); // 반복이 없으면 전부 Verse
+    // 반복이 없으면 전부 Verse. 단, 연이 둘뿐이고 둘째 연만 안에서 같은 줄을 되풀이하면
+    // (“십자가 십자가 그 그늘 아래 …”가 두 번) 그 연은 후크를 되풀이하는 후렴
+    const hooked = (s: RawSection): boolean => {
+      for (let i = s.start; i < s.end; i++) for (let j = i + 1; j < s.end; j++) if (ssm[i][j] >= 0.9) return true;
+      return false;
+    };
+    const chorus2 = sections.length === 2 && sections.every(s => s.repeat === 1 && s.end - s.start >= 4)
+      && hooked(sections[1]) && !hooked(sections[0]);
+    return finishLabels(sections, sections.map((_, k) => (chorus2 && k === 1 ? 'chorus' : 'verse')), lines);
   }
   const chorusId = groups[0].id; // 가장 많은 줄을 차지하는 반복 그룹
   const chorusIdx = sections.map((s, k) => (s.group === chorusId ? k : -1)).filter(k => k >= 0);
@@ -983,7 +1213,7 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
       // (후렴으로 곡을 여는 곡에서 늘 후렴 사이에 끼는 구절은 꼬리가 아니라 절: 후렴 · X · 후렴 ×2 · X · 후렴)
       groupType[g.id] = afterVerse && (chorusMelody(first.start, len) || parallel) ? 'refrain'
         : firstIdx > firstC && after === total && (before < total || firstC > 0) && len < groups[0].len ? 'post-chorus'
-        : afterVerse && !likeVerse && !loopsBack(g.id) ? 'pre-chorus' : 'verse';
+        : afterVerse && !likeVerse && !loopsBack(g.id) && firstIdx > 0 ? 'pre-chorus' : 'verse'; // 곡을 여는 구절은 프리코러스가 아님
     } else if (firstIdx < firstC) {
       groupType[g.id] = 'verse'; // 첫 후렴보다 먼저 나와 되풀이되는 구절 = 같은 가사로 다시 부르는 절
     } else if (after * 2 >= total) groupType[g.id] = 'post-chorus';
@@ -1008,9 +1238,12 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
     if (prior.some(t => sameMelody(lines, t.start, s.start, len))) return true;
     // 줄 길이가 고른 찬송가는 한 절과의 비교만으로는 우연이 아니라고 하기 어려우므로,
     // 앞의 절 둘 이상과 줄마다 음절 수가 똑같으면 같은 멜로디로 봄 (8·6·8·6 으로 이어지는 3절·4절)
-    const exact = (t: RawSection) => len >= 2
-      && Array.from({ length: len }, (_, i) => lines[t.start + i].syl === lines[s.start + i].syl).every(Boolean);
-    return prior.filter(exact).length >= 2;
+    // (두 연이 한 절로 묶인 앞 절은 그 길이만큼씩 나눠서도 비교: [1절 · 2절] 4줄과 4절 2줄)
+    const exactAt = (start: number) => len >= 2
+      && Array.from({ length: len }, (_, i) => lines[start + i].syl === lines[s.start + i].syl).every(Boolean);
+    const starts = sections.flatMap((t, j) => (j < k && detailed[j] === 'verse' && t.repeat === 1
+      && (t.end - t.start) % len === 0 ? Array.from({ length: (t.end - t.start) / len }, (_, m) => t.start + m * len) : []));
+    return starts.filter(exactAt).length >= 2;
   };
   // 후렴이 두 번 나온 뒤에, 후렴이 아닌 서로 다른 구절이 각각 후렴 바로 앞에 두 번 이상 나오면(…V3 C V4 C)
   // 브릿지가 한 번 끼어든 곡이 아니라 절과 후렴을 번갈아 부르는 곡(찬송가 등)으로 봄
@@ -1033,6 +1266,8 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
     // 가사가 거의 그대로 후렴 줄인 조각(후렴 끝 두 줄을 한 번 더 부르는 태그 등)은 후렴의 일부,
     // 마지막 후렴 뒤에 나오면 곡을 마무리하는 Outro
     if (k > firstC && nearChorus(s) >= 0.9) return k > lastC ? 'outro' : 'refrain';
+    // 곡을 여는 구절이 거의 그대로 후렴 줄이면(후렴 뒷부분으로 시작) 절이 아니라 후렴의 일부
+    if (k === 0 && k < firstC && nearChorus(s) >= 0.9) return 'refrain';
     // 후렴과 같은 멜로디이고 첫 줄도 닮은(“이 하루도 정직하게 …” / “이 하루도 평화롭게 …”) 반복 없는 구절은
     // 가사만 바꿔 부른 후렴 (첫 후렴만 다른 가사로 부르는 곡)
     const chorusHead = sections[chorusIdx[0]].start;
@@ -1065,7 +1300,8 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
     // (앞의 절에도 제목이 들어 있던 곡이면 절이 제목을 품는 곡이므로 이 단서를 쓰지 않음)
     const titleIn = (t: RawSection) => !!title && lines.slice(t.start, t.end).some(l => l.norm.includes(title));
     const versesHaveTitle = sections.some((t, j) => j < k && detailed[j] === 'verse' && titleIn(t));
-    if (afterTwo && titleIn(s) && !versesHaveTitle && k < last) return chorusMelody(s.start, size) ? 'refrain' : 'bridge';
+    // (제목이 "경배"처럼 두 글자면 가사 여기저기 흔히 나오므로 단서로 쓰지 않음)
+    if (afterTwo && title.length >= 3 && titleIn(s) && !versesHaveTitle && k < last) return chorusMelody(s.start, size) ? 'refrain' : 'bridge';
     if (k > lastC && k === last) {
       // 브릿지가 이미 나왔으면 이건 곡을 마무리하는 부분.
       // 마지막 후렴이 변형돼 반복으로 안 잡힌 경우에 흔함 (… Chorus · Bridge · 변형 후렴)
@@ -1085,6 +1321,9 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
     // 후렴과 같은 멜로디면 가사만 바꾼 후렴, 후렴 사이사이 새 구절이 여러 번 나오는 곡(찬송가)이면 절
     if (afterTwo && !verseLike(k)) {
       if (chorusMelody(s.start, size)) return 'refrain';
+      // 앞의 절들은 한 번씩만 불렸는데 이 구절만 그 자리에서 거듭 불리면(“위대하신 주 …” ×2) 절이 아니라 브릿지
+      if (s.repeat > 1 && sections.slice(0, k).every((t, j) => detailed[j] !== 'verse' || t.repeat === 1)
+        && detailed.includes('verse')) return 'bridge';
       return strophic ? 'verse' : 'bridge';
     }
     return 'verse';
@@ -1092,6 +1331,22 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
   sections.forEach((s, k) => detailed.push(typeOf(s, k)));
 
   const types = detailed.map(t => COARSE_TYPE[t]);
+  // 곡 맨 끝 구절은 뒤에 후렴이 없으므로 Pre-Chorus 일 수 없음 → Outro
+  if (types.length > 1 && types[types.length - 1] === 'pre-chorus') types[types.length - 1] = 'outro';
+  return finishLabels(sections, types, lines);
+}
+
+// 라벨 줄이 알려 준 태그를 덮어쓰고, 끝의 Outro 조각을 합친 뒤 표시용 라벨을 붙임.
+// 라벨 줄은 보통 첫 등장에만 적으므로(“후렴”은 처음 한 번), 같은 반복 그룹의 다른 등장에도 같은 태그를 씀
+function finishLabels(sections: RawSection[], types: SectionType[], lines: Line[]): LabeledSection[] {
+  const groupHint = new Map<number, SectionType | null>();
+  sections.forEach(s => {
+    const h = lines[s.start]?.hint;
+    if (!h || s.group === -1) return;
+    const prev = groupHint.get(s.group);
+    groupHint.set(s.group, prev === undefined || prev === h ? h : null); // 서로 다른 라벨이 붙은 그룹은 건드리지 않음
+  });
+  types = sections.map((s, k) => lines[s.start]?.hint ?? ((s.group !== -1 && groupHint.get(s.group)) || types[k]));
 
   // 곡 끝의 Outro 가 여러 조각으로 나뉘었으면(후렴 끝줄 태그 + 메아리 한 줄 등) 하나로 합침
   const items: { s: RawSection; type: SectionType }[] = [];

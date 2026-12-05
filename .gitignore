@@ -27,3 +27,8 @@ Thumbs.db
 .idea
 .impeccable
 .claude/settings.local.json
+
+# 테스트 파일
+example_file
+__pycache__/
+*.pyc

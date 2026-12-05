@@ -13,6 +13,7 @@ import {
   type SegmentResult,
 } from "../lib/lyricsSegmenter";
 import { SectionList } from "./SectionList";
+import { buildProBundle, safeFileName } from "../lib/proPresenter";
 
 interface Props {
   /** 분석한 곡 제목 */
@@ -88,6 +89,70 @@ function CopyButton({ text, label }: { text: string; label: string }) {
       </button>
       <span role="status">{msg}</span>
     </div>
+  );
+}
+
+/** 구절 분석 결과를 ProPresenter 7 파일(.proBundle)로 내려받는 줄 */
+function ProPresenterExport({ title, result }: { title: string; result: SegmentResult }) {
+  const [linesPerSlide, setLinesPerSlide] = useState(2);
+  const [msg, setMsg] = useState("");
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  function download() {
+    try {
+      const bytes = buildProBundle(result, title, { linesPerSlide });
+      const url = URL.createObjectURL(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: "application/zip" }));
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${safeFileName(title)}.proBundle`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 10_000);
+      setMsg("내려받았어요");
+    } catch {
+      setMsg("파일을 만들지 못했어요");
+    }
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => setMsg(""), 2500);
+  }
+
+  return (
+    <>
+      <h3>ProPresenter로 내보내기</h3>
+      <div className="checkRow">
+        <label>
+          슬라이드 한 장에{" "}
+          <select
+            value={linesPerSlide}
+            onChange={(e) => setLinesPerSlide(Number(e.target.value))}
+          >
+            {[1, 2, 3, 4].map((n) => (
+              <option key={n} value={n}>
+                {n}줄
+              </option>
+            ))}
+          </select>
+        </label>
+      </div>
+      <div className="copyRow">
+        <button
+          type="button"
+          className="editorBtn"
+          onClick={download}
+          disabled={!result.sections.length}
+        >
+          .proBundle 내려받기
+        </button>
+        <span role="status">{msg}</span>
+      </div>
+      <p className="copyNote">
+        구절마다 그룹(구절 1 · 코러스 …)을 만들고, 곡 순서는 "easyLyrics" 배열에 넣어요. 글꼴은
+        Pretendard Light 100pt, 흰 글자에 검정 외곽선이에요. ProPresenter에서 파일 → 가져오기로 열어
+        주세요.
+      </p>
+    </>
   );
 }
 
@@ -342,6 +407,8 @@ export function AnalysisCard({
             복사하면 [Verse 1] 같은 태그는 (구절 1)처럼 한글로 바뀌어요.
           </p>
         )}
+
+        <ProPresenterExport title={title} result={result} />
       </div>
     </section>
   );
