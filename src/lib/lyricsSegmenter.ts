@@ -681,6 +681,18 @@ function melodyChance(lines: Line[], a: number, b: number, len: number): number 
 const sameMelody = (lines: Line[], a: number, b: number, len: number): boolean =>
   melodyChance(lines, a, b, len) <= CHANCE_LIMIT;
 
+/**
+ * 같은 멜로디의 다른 절인지. sameMelody 에 더해, 줄마다 음절 수가 고르게 비슷한 곡이라 음절만으로는 확신이 안 서도
+ * 첫 줄이 같은 말(네 글자 이상)로 시작하면("주 사랑이 나를 숨쉬게 해" / "주 사랑이 나를 이끄시네") 기준을 늦춰 같은 절로 봄
+ */
+function sameVerse(lines: Line[], a: number, b: number, len: number): boolean {
+  if (sameMelody(lines, a, b, len)) return true;
+  const x = lines[a].norm, y = lines[b].norm;
+  let k = 0;
+  while (k < x.length && x[k] === y[k]) k++;
+  return k >= 4 && x !== y && melodyChance(lines, a, b, len) <= CHANCE_LIMIT * 20;
+}
+
 // 빈 줄 없이 길게 이어진 반복 없는 구간을, 같은 멜로디가 되풀이되는 길이(주기)로 나눔.
 // 예) 1절·2절이 빈 줄 없이 붙어 있으면 줄마다 음절 수가 4줄 주기로 되풀이되므로 4줄씩 자름.
 // 주기는 흔한 절 길이(4~8줄)부터 찾고, 없으면 3줄. 마지막에 한 줄만 남으면 앞 조각에 붙임.
@@ -727,7 +739,7 @@ function splitStanzas(sections: RawSection[], lines: Line[]): RawSection[] {
     groupPeriod.set(s.group, period);
     if (ok && !period) {
       const ref = sections.find(t => t.group === -1 && t.end - t.start >= 3 && t.end - t.start <= len - 3
-        && sameMelody(lines, t.start, s.start, t.end - t.start));
+        && sameVerse(lines, t.start, s.start, t.end - t.start));
       if (ref) groupPrefix.set(s.group, ref.end - ref.start);
     }
   }
@@ -1233,7 +1245,7 @@ function labelSections(sections: RawSection[], groups: Group[], ssm: Float32Arra
       // 절 뒤에 오면서 후렴과 같은 멜로디면 가사만 바꾼 후렴의 앞부분(후렴이 두 연으로 된 곡),
       // 첫 후렴 뒤에서 처음 나오고 늘 후렴 바로 뒤에 붙으면(후렴 · 꼬리 · 후렴 …) 후렴의 꼬리
       const likeVerse = sections.some(t => t.group !== chorusId && t.end <= first.start
-        && (t.end - t.start) / t.repeat === len && sameMelody(lines, t.start, first.start, len));
+        && (t.end - t.start) / t.repeat === len && sameVerse(lines, t.start, first.start, len));
       // 후렴과 첫 줄이 닮았으면(“주님 여기 계시기에 …” / “주님 여기 계시기에 …”) 같은 후렴의 앞 연
       const chorusFirst = sections[chorusIdx[0]].start;
       const parallel = ssm[first.start][chorusFirst] >= softThreshold(DEFAULTS);
