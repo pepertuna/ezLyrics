@@ -148,7 +148,7 @@ function ProPresenterExport({ title, result }: { title: string; result: SegmentR
         <span role="status">{msg}</span>
       </div>
       <p className="copyNote">
-        구절마다 그룹(구절 1 · 코러스 …)을 만들고, 곡 순서는 "easyLyrics" 배열에 넣어요. 글꼴은
+        "정리된 가사 · 중복 제거"와 같은 내용으로, 반복되는 구절은 한 번만 그룹(구절 1 · 코러스 …)으로 넣어요. 글꼴은
         Pretendard Light 100pt, 흰 글자에 검정 외곽선이에요. ProPresenter에서 파일 → 가져오기로 열어
         주세요.
       </p>

@@ -2017,17 +2017,44 @@ export function toTaggedText(result: SegmentResult): string {
 // 처음 보는 줄이 하나라도 있으면 그 구간(또는 곧바로 이어진 반복분 전체)을 그대로 남겨 가사가 사라지지 않게 함.
 export function toDedupedText(result: SegmentResult, options?: Partial<DedupeOptions>): string {
   const o: DedupeOptions = { labels: true, markRepeats: false, ...options };
+  const out: string[] = [];
+  for (const { section: s, lines, repeated, timesRepeated } of dedupeSections(result)) {
+    if (repeated) {
+      if (o.markRepeats) out.push(`[${s.label} 반복]`);
+      continue;
+    }
+    const mark = o.markRepeats && timesRepeated > 1 ? `\n[${s.label} ×${timesRepeated}]` : '';
+    out.push((o.labels ? `[${s.label}]\n` : '') + lines.join('\n') + mark);
+  }
+  return out.join('\n\n');
+}
+
+/** 중복 제거 판정 결과 한 구간분 */
+export interface DedupedSection {
+  section: Section;
+  /** 앞에서 이미 적은 가사의 반복이라 빼는 구간이면 true (lines 는 빈 배열) */
+  repeated: boolean;
+  /** 남길 줄 (곧바로 이어 반복된 구간은 한 번 분량) */
+  lines: string[];
+  /** 한 번 분량만 남긴 경우 원래 반복 횟수, 아니면 1 */
+  timesRepeated: number;
+}
+
+/**
+ * 정리본(중복 제거)에서 구간마다 뺄지 · 무엇을 남길지 판정. 텍스트 정리본과 ProPresenter 내보내기가 같은 판정을 씀
+ */
+export function dedupeSections(result: SegmentResult): DedupedSection[] {
   const written = new Map<number, Set<string>>(); // 그룹 → 이미 적은 줄 (정규화)
   const writtenWhole = new Map<number, Set<string>>(); // 그룹 → 이미 적은 구간 가사 전체 (줄 나눔 무시)
   const flat = (ls: string[]) => ls.map(normalize).join('');
-  const out: string[] = [];
+  const out: DedupedSection[] = [];
   for (const s of result.sections) {
     const known = s.group !== -1 ? written.get(s.group) : undefined;
     const knownWhole = s.group !== -1 ? writtenWhole.get(s.group) : undefined;
     const unitLines = s.repeat > 1 ? s.lines.slice(0, s.lines.length / s.repeat) : s.lines;
     // 이미 적은 줄만으로 이뤄졌거나, 줄 나눔만 다르고 가사가 통째로 같으면 반복이므로 뺌
     if ((known && s.lines.every(l => known.has(normalize(l)))) || knownWhole?.has(flat(unitLines))) {
-      if (o.markRepeats) out.push(`[${s.label} 반복]`);
+      out.push({ section: s, repeated: true, lines: [], timesRepeated: 1 });
       continue;
     }
     if (s.group !== -1) {
@@ -2044,10 +2071,9 @@ export function toDedupedText(result: SegmentResult, options?: Partial<DedupeOpt
       s.lines.forEach(l => set.add(normalize(l)));
       written.set(s.group, set);
     }
-    const mark = o.markRepeats && s.repeat > 1 && allRepeat ? `\n[${s.label} ×${s.repeat}]` : '';
-    out.push((o.labels ? `[${s.label}]\n` : '') + once.join('\n') + mark);
+    out.push({ section: s, repeated: false, lines: once, timesRepeated: s.repeat > 1 && allRepeat ? s.repeat : 1 });
   }
-  return out.join('\n\n');
+  return out;
 }
 
 // 영어 태그 이름 → 한글 (긴 이름부터 맞춰 보게 정렬: "Pre-Chorus" 가 "Chorus" 보다 먼저)

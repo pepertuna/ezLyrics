@@ -5,12 +5,13 @@
  * 교회에서 실제로 쓰는 .pro 파일 3개(example_file/)와 똑같은 값으로 채움 — Pretendard-Light 100pt, 흰 글자,
  * 검정 외곽선 3pt, 그림자 317° 9 · 10, 가운데 정렬, 1920×1080 화면에 위아래 135px 여백.
  *
- * - 그룹(구절 1 · 코러스 …)은 가사가 같은 구절마다 한 번만 만들고, 곡 순서(반복 포함)는 배열(arrangement)로 넣음
+ * - "정리된 가사 · 중복 제거"와 같은 내용만 넣음: 반복되는 구절은 처음 한 번만 그룹(구절 1 · 코러스 …)으로 만들고,
+ *   곧바로 이어 반복한 구간(×N)도 한 번 분량만 넣음. 배열(arrangement)도 그 그룹들을 한 번씩 차례로 부름
  * - 슬라이드는 구절을 linesPerSlide 줄씩 나눔 (예시 파일은 모두 두 줄씩)
  * - 배경 영상은 넣지 않음 (ProPresenter 에서 테마 · 배경을 따로 입히면 됨)
  */
 import {
-  normalize,
+  dedupeSections,
   TYPE_NAMES,
   TYPE_NAMES_KO,
   type SectionType,
@@ -233,38 +234,25 @@ interface ProGroup {
 }
 
 /**
- * 곡 순서대로 그룹을 만듦. 앞에서 이미 만든 그룹과 가사가 같은 구절은 새로 만들지 않고 배열에서 그 그룹을 다시 부름.
- * 같은 라벨인데 가사를 바꿔 부른 구절은 따로 그룹을 만듦 ("코러스 (2)")
+ * "정리된 가사 · 중복 제거"와 똑같이, 앞에서 이미 나온 가사를 되풀이하는 구절은 빼고 곧바로 이어 반복한 구간(×N)은
+ * 한 번 분량만 남겨 곡 순서대로 그룹을 만듦. 배열(arrangement)도 남긴 그룹을 한 번씩만 차례로 부름.
+ * 같은 라벨 이름이 또 나오면(가사를 바꿔 부른 코러스 등) "코러스 (2)" 처럼 구별함
  */
 function buildGroups(result: SegmentResult, linesPerSlide: number): { groups: ProGroup[]; order: string[] } {
   const groups: ProGroup[] = [];
-  const order: string[] = [];
-  const byText = new Map<string, ProGroup>(); // 라벨 + 가사 → 그룹
   const nameCount = new Map<string, number>();
-  for (const sec of result.sections) {
-    const unitLen = sec.lines.length / sec.repeat;
-    const unit = sec.lines.slice(0, unitLen);
-    // 곧바로 되풀이한 구간(×N)은 가사가 매번 같을 때만 한 그룹을 N번 부름
-    const same = sec.repeat > 1 && sec.lines.every((l, i) => normalize(l) === normalize(unit[i % unitLen]));
-    const chunks = same ? Array.from({ length: sec.repeat }, () => unit) : [sec.lines];
-    for (const lines of chunks) {
-      const key = sec.label + '\n' + lines.map(normalize).join('\n');
-      let g = byText.get(key);
-      if (!g) {
-        const base = koreanName(sec.label, sec.type);
-        const n = (nameCount.get(base) ?? 0) + 1;
-        nameCount.set(base, n);
-        const slides: string[][] = [];
-        const text = lines.filter(l => l.trim());
-        for (let i = 0; i < text.length; i += linesPerSlide) slides.push(text.slice(i, i + linesPerSlide));
-        g = { id: newUuid(), name: n > 1 ? `${base} (${n})` : base, type: sec.type, slides };
-        byText.set(key, g);
-        groups.push(g);
-      }
-      order.push(g.id);
-    }
+  for (const { section: sec, lines, repeated } of dedupeSections(result)) {
+    if (repeated) continue;
+    const text = lines.filter(l => l.trim());
+    if (!text.length) continue;
+    const base = koreanName(sec.label, sec.type);
+    const n = (nameCount.get(base) ?? 0) + 1;
+    nameCount.set(base, n);
+    const slides: string[][] = [];
+    for (let i = 0; i < text.length; i += linesPerSlide) slides.push(text.slice(i, i + linesPerSlide));
+    groups.push({ id: newUuid(), name: n > 1 ? `${base} (${n})` : base, type: sec.type, slides });
   }
-  return { groups, order };
+  return { groups, order: groups.map(g => g.id) };
 }
 
 /** .pro 파일 내용 (protobuf) */
