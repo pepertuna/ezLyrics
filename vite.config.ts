@@ -9,10 +9,8 @@ export default defineConfig({
   // 파일을 상대 경로로 불러오게 함 (저장소 이름이 바뀌어도 그대로 동작. 이 앱은 페이지 주소 이동이 없어서 가능)
   base: './',
   plugins: [react(), bugsProxyPlugin()],
-  // Tauri(npm run app:dev) 가 vite 로그를 가리지 않게
-  clearScreen: false,
   // 같은 와이파이의 휴대폰 · 태블릿에서도 접속할 수 있게 (실행하면 Network 주소가 표시됨)
-  // Tauri 는 src-tauri/tauri.conf.json 의 devUrl(5173)을 열기 때문에 포트를 고정
+  // 미리보기 설정(.claude/launch.json)이 5173 을 열기 때문에 포트를 고정
   server: { host: true, port: 5173, strictPort: true },
   preview: { host: true },
 });

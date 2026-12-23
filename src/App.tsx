@@ -16,11 +16,6 @@ import {
   type BugsTrack,
 } from "./lib/bugsSearch";
 import { openExternal } from "./lib/openExternal";
-import {
-  IN_TAURI,
-  onBugsTrackPicked,
-  openBugsSearchWindow,
-} from "./lib/tauri";
 
 import { LyricsEditor, type LyricsState } from "./components/LyricsEditor";
 
@@ -78,9 +73,8 @@ export default function App() {
   const [searchFor, setSearchFor] = useState("");
 
   const [tracks, setTracks] = useState<BugsTrack[]>([]);
-  // picking: (데스크톱 앱) 벅스 검색이 막혀 앱 안의 벅스 창을 열어 둔 상태. 사용자가 거기서 곡을 고르길 기다림
   const [searchStatus, setSearchStatus] = useState<
-    "idle" | "loading" | "done" | "error" | "picking"
+    "idle" | "loading" | "done" | "error"
   >("idle");
   const [activeId, setActiveId] = useState<string | null>(null);
   // 직접 입력 카드는 "가사 없는 곡"으로 미리 채워 두어 벅스에 요청하지 않게 함
@@ -92,10 +86,10 @@ export default function App() {
   const requested = useRef(new Set<string>([MANUAL_TRACK.trackId]));
 
   /**
-   * 검색 실패 이유: 벅스가 검색을 막음 · (데스크톱 앱) 벅스 창을 못 엶 · 붙여 넣은 곡 주소를 못 읽음 · 그 밖의 오류
+   * 검색 실패 이유: 벅스가 검색을 막음 · 붙여 넣은 곡 주소를 못 읽음 · 그 밖의 오류
    */
   const [searchError, setSearchError] = useState<
-    "blocked" | "window" | "track" | "other"
+    "blocked" | "track" | "other"
   >("other");
   /** 실패했을 때의 실제 오류 메시지 (다른 PC 에서 문제가 생겼을 때 원인을 알 수 있게 화면에 작게 보여 줌) */
   const [errorDetail, setErrorDetail] = useState("");
@@ -111,9 +105,6 @@ export default function App() {
   /** 마지막으로 검색한 말 ("벅스에서 검색하기" 링크용. 검색창은 그 뒤에 고쳐졌을 수 있음) */
   const [lastQuery, setLastQuery] = useState("");
 
-  /** (데스크톱 앱) 이번 실행 중 벅스가 검색을 막은 적이 있으면, 다음 검색부터는 바로 벅스 창을 엶 */
-  const bugsBlocked = useRef(false);
-
   function startRequest() {
     searchAbort.current?.abort();
     const ctrl = new AbortController();
@@ -125,7 +116,7 @@ export default function App() {
 
   /**
    * 곡 id 로 곡 페이지를 읽어 목록 맨 위에 넣고 편집 카드를 엶.
-   * 벅스 곡 주소를 붙여 넣었을 때 · 앱의 벅스 창에서 곡을 골랐을 때.
+   * 벅스 곡 주소를 붙여 넣었을 때 · 주소에 ?track= 이 붙어 열렸을 때.
    * 이전에 고른 곡들은 목록에 남겨 두어 오가며 편집할 수 있음
    */
   async function showTrackById(trackId: string) {
@@ -143,14 +134,6 @@ export default function App() {
     }
   }
 
-  /** (데스크톱 앱) 벅스 검색 페이지를 앱 안의 창으로 열고, 사용자가 곡을 고르길 기다림 */
-  function openBugsPicker(q: string) {
-    searchAbort.current?.abort();
-    setSearchStatus("picking");
-    // 창을 못 열면 기본 브라우저로 여는 방법을 안내
-    openBugsSearchWindow(q).catch((err) => fail("window", err));
-  }
-
   async function handleSearch(e: FormEvent) {
     e.preventDefault();
     const q = searchFor.trim();
@@ -159,45 +142,23 @@ export default function App() {
     // 벅스 곡 주소를 붙여 넣었으면 검색 대신 그 곡 페이지를 바로 읽어 편집 카드를 엶
     const trackId = parseBugsTrackRef(q);
     if (trackId) return showTrackById(trackId);
-    if (IN_TAURI && bugsBlocked.current) return openBugsPicker(q);
 
     const ctrl = startRequest();
     try {
       const found = await searchBugsTracks(q, ctrl.signal);
-      // (데스크톱 앱) 결과가 비었으면 벅스가 검색 대신 안내 페이지를 줬을 수도 있으니 벅스 창으로 직접 확인
-      if (IN_TAURI && found.length === 0) return openBugsPicker(q);
       setTracks(found);
       setSearchStatus("done");
     } catch (err) {
       if (ctrl.signal.aborted) return; // 새 검색이 시작됨
-      if (IN_TAURI) {
-        // 막힘(403·429)이든 네트워크·인증서 문제든 자동 검색이 안 되면, 사람이 직접 보고 고르는 벅스 창으로.
-        // 이번 실행 동안은 자동 검색을 다시 시도하지 않음
-        bugsBlocked.current = true;
-        return openBugsPicker(q);
-      }
       setTracks([]);
       // 막힘(403·429)이든 연결 실패(52x)든, 곡 페이지는 대개 열리므로 벅스에서 직접 찾아 넘기는 방법을 안내
       fail("blocked", err);
     }
   }
 
-  // (데스크톱 앱) 벅스 창에서 곡을 고르면 그 곡을 불러옴. 최신 showTrackById 를 쓰도록 ref 로 연결
+  // 아래 effect 가 최신 showTrackById 를 쓰도록 ref 로 연결
   const showTrackRef = useRef(showTrackById);
   showTrackRef.current = showTrackById;
-  useEffect(() => {
-    if (!IN_TAURI) return;
-    let unlisten: (() => void) | undefined;
-    let disposed = false;
-    void onBugsTrackPicked((id) => void showTrackRef.current(id)).then((off) => {
-      if (disposed) off();
-      else unlisten = off;
-    });
-    return () => {
-      disposed = true;
-      unlisten?.();
-    };
-  }, []);
 
   // 주소에 곡 id 가 붙어 열리면(…/?track=123, 벅스 곡 페이지의 "easyLyrics로 보내기" 북마크) 그 곡을 바로 불러옴.
   // 벅스가 프로그램의 검색 요청을 막아도 곡 페이지는 열리므로, 사람이 벅스에서 찾은 곡을 이렇게 넘겨받음
@@ -322,10 +283,7 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [editorOpen, analysisOpen]);
 
-  // 벅스 창에서 고르는 중에도 앞서 고른 곡 목록은 계속 보여 줌
-  const hasResults =
-    (searchStatus === "done" || searchStatus === "picking") &&
-    tracks.length > 0;
+  const hasResults = searchStatus === "done" && tracks.length > 0;
   // 검색 중이거나 결과 상자가 떠 있으면 숨김. 결과 없음·오류일 때는 닫을 상자가 없으므로 그대로 보여 줌
   const showManualButton = searchStatus !== "loading" && !hasResults;
 
@@ -386,29 +344,13 @@ export default function App() {
           )}
 
           {searchStatus === "loading" && <p className="searchMsg">검색 중…</p>}
-          {searchStatus === "picking" && (
-            <div className="searchMsg blockedHelp">
-              <p>벅스 창에서 곡을 누르면 가사를 바로 불러와요.</p>
-              <button
-                type="button"
-                className="textBtn inlineBtn"
-                onClick={() => openBugsPicker(lastQuery)}
-              >
-                벅스 창 다시 열기
-              </button>
-            </div>
-          )}
-          {searchStatus === "error" &&
-            (searchError === "blocked" || searchError === "window") && (
-            // 벅스는 프로그램의 검색 페이지 요청을 막을 때가 있지만 곡 페이지는 열림 → 브라우저에서 찾아 주소를 붙여 넣게 안내.
-            // 데스크톱 앱에서 벅스 창을 못 열었을 때도 같은 방법으로 안내
+          {searchStatus === "error" && searchError === "blocked" && (
+            // 벅스는 프로그램의 검색 페이지 요청을 막을 때가 있지만 곡 페이지는 열림 → 브라우저에서 찾아 주소를 붙여 넣게 안내
             <div className="searchMsg blockedHelp">
               <p>
-                {searchError === "window"
-                  ? "앱 안에서 벅스 창을 열지 못했어요."
-                  : isBlockedStatus
-                    ? "벅스가 지금 이 앱의 검색 요청을 받아 주지 않아요."
-                    : "벅스 검색 결과를 지금 가져오지 못했어요."}
+                {isBlockedStatus
+                  ? "벅스가 지금 이 앱의 검색 요청을 받아 주지 않아요."
+                  : "벅스 검색 결과를 지금 가져오지 못했어요."}
               </p>
               <ol>
                 <li>
@@ -426,12 +368,10 @@ export default function App() {
                   검색창에 붙여 넣은 뒤 검색하면 가사를 바로 불러와요.
                 </li>
               </ol>
-              {!IN_TAURI && (
-                <p className="bookmarkletHelp">
-                  더 간단하게: <SendToAppBookmarklet /> 버튼을 북마크바로 끌어다 놓고,
-                  벅스 곡 페이지에서 그 북마크를 누르면 이 화면에서 가사가 바로 열려요.
-                </p>
-              )}
+              <p className="bookmarkletHelp">
+                더 간단하게: <SendToAppBookmarklet /> 버튼을 북마크바로 끌어다 놓고,
+                벅스 곡 페이지에서 그 북마크를 누르면 이 화면에서 가사가 바로 열려요.
+              </p>
             </div>
           )}
           {searchStatus === "error" && searchError === "track" && (
@@ -451,36 +391,12 @@ export default function App() {
           {searchStatus === "done" && tracks.length === 0 && (
             <p className="searchMsg">검색 결과가 없어요.</p>
           )}
-          {/* 데스크톱 앱: 자동 검색 결과가 마음에 들지 않거나 실패했을 때 언제든 벅스 창에서 직접 찾을 수 있게 */}
-          {IN_TAURI &&
-            lastQuery &&
-            (searchStatus === "error" ||
-              (searchStatus === "done" && tracks.length === 0)) && (
-              <div className="manualEntry">
-                <button
-                  type="button"
-                  className="textBtn"
-                  onClick={() => openBugsPicker(lastQuery)}
-                >
-                  벅스 창에서 직접 찾기
-                </button>
-              </div>
-            )}
 
           {hasResults && (
             <div className="searchResults">
               <div className="resultsBar">
                 <span>검색 결과 {tracks.length}곡</span>
                 <span className="resultsBarActions">
-                  {IN_TAURI && lastQuery && searchStatus !== "picking" && (
-                    <button
-                      type="button"
-                      className="editorBtn"
-                      onClick={() => openBugsPicker(lastQuery)}
-                    >
-                      벅스 창에서 찾기
-                    </button>
-                  )}
                   <button
                     type="button"
                     className="editorBtn"

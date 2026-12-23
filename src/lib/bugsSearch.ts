@@ -4,7 +4,7 @@
  * 곡 목록 표(<table class="list trackList ">)에서 타이틀 · 아티스트 · 앨범 제목을 뽑아 온다.
  *
  * 벅스는 CORS 헤더를 주지 않아 브라우저에서 직접 fetch 할 수 없으므로,
- * 웹에서는 프록시(/bugs → https://music.bugs.co.kr)를 거치고, Tauri 앱에서는 Rust 쪽에서 직접 요청한다.
+ * 프록시(/bugs → https://music.bugs.co.kr)를 거쳐 요청한다.
  *
  * 사용법
  *  const tracks = await searchBugsTracks('아이유');
@@ -13,8 +13,6 @@
  *  const lyrics = await fetchBugsLyrics(tracks[0].trackId);        // 한 곡 가사
  *  const withLyrics = await searchBugsTracksWithLyrics('아이유');  // 검색 + 곡마다 가사
  */
-
-import { IN_TAURI } from './tauri';
 
 export interface BugsTrack {
   /** 벅스 곡 id. 가사 조회(fetchBugsLyrics)에 사용 */
@@ -38,20 +36,8 @@ export interface BugsTrackWithLyrics extends BugsTrack {
 const BUGS_BASE = String(import.meta.env.VITE_BUGS_BASE || '/bugs').replace(/\/+$/, '');
 
 
-/**
- * 벅스 페이지 요청. 경로는 '/search/integrated?q=...' · '/track/123' 형태.
- *  - 웹: 프록시(BUGS_BASE)를 거침
- *  - Tauri 앱: 프록시 없이 Rust 쪽(tauri-plugin-http)에서 벅스에 직접 요청 (CORS 제약 없음).
- *    허용 주소는 src-tauri/capabilities/default.json 에서 제한. 웹 빌드에는 이 코드가 따로 떨어져 실리지 않음
- */
+/** 벅스 페이지 요청. 경로는 '/search/integrated?q=...' · '/track/123' 형태. 프록시(BUGS_BASE)를 거침 */
 async function bugsFetch(pathAndQuery: string, signal?: AbortSignal): Promise<Response> {
-  if (IN_TAURI) {
-    const { fetch: tauriFetch } = await import('@tauri-apps/plugin-http');
-    return tauriFetch(`https://music.bugs.co.kr${pathAndQuery}`, {
-      signal,
-      headers: { 'User-Agent': 'Mozilla/5.0 (compatible; easyLyrics)' },
-    });
-  }
   return fetch(`${BUGS_BASE}${pathAndQuery}`, { signal });
 }
 
